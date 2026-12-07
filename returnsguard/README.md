@@ -33,7 +33,7 @@ make replay-webhooks          # warehouse receipt events, including planted dupl
 | Traces (Arize Phoenix) | http://localhost:6006 |
 | Mock external systems | http://localhost:8100/docs |
 
-To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6 Luna for small tasks, GPT-6 Sol for reasoning) and `ANTHROPIC_API_KEY` (backup: Claude Haiku 5.5 and Sonnet 5.5). Check the model IDs and prices in `.env` and `src/returnguard/llm/cost.py` against the providers' pages first; only GPT-6 Luna's price is confirmed.
+To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6 Luna for every task, small and reasoning; set `FRONTIER_MODEL_PRIMARY` to use a larger model for reasoning) and `ANTHROPIC_API_KEY` (backup: Claude Haiku 5.5 and Sonnet 5.5). Check the model IDs and prices in `.env` and `src/returnguard/llm/cost.py` against the providers' pages first; only GPT-6 Luna's price is confirmed.
 
 ## Explore the data
 

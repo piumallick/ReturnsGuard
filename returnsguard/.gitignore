@@ -10,3 +10,4 @@ evals/baseline.json
 
 dump.rdb
 .DS_Store
+.run/

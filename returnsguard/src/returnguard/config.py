@@ -17,7 +17,7 @@ class Settings:
     openai_api_key: str = field(default_factory=lambda: _env("OPENAI_API_KEY"))
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY"))
     small_model_primary: str = field(default_factory=lambda: _env("SMALL_MODEL_PRIMARY", "gpt-6-luna"))
-    frontier_model_primary: str = field(default_factory=lambda: _env("FRONTIER_MODEL_PRIMARY", "gpt-6-sol"))
+    frontier_model_primary: str = field(default_factory=lambda: _env("FRONTIER_MODEL_PRIMARY", "gpt-6-luna"))
     small_model_backup: str = field(default_factory=lambda: _env("SMALL_MODEL_BACKUP", "claude-haiku-5-5"))
     frontier_model_backup: str = field(default_factory=lambda: _env("FRONTIER_MODEL_BACKUP", "claude-sonnet-5-5"))
     llm_timeout_seconds: float = field(default_factory=lambda: float(_env("LLM_TIMEOUT_SECONDS", "20")))

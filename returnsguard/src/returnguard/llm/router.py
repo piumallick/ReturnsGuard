@@ -1,7 +1,7 @@
 """Model routing (A11): task -> model class, primary -> backup failover, cost accounting.
 
 - small model (GPT-6 Luna):   intake, injection, resample
-- frontier model (GPT-6 Sol): reasoner, case_file
+- frontier model (GPT-6 Luna by default, FRONTIER_MODEL_PRIMARY): reasoner, case_file
 - backup provider (Claude):   same schemas, used on timeout / 5xx / invalid output
 - both down:                  LLMUnavailable -> the graph degrades to human-only
 """
