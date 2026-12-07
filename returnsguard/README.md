@@ -35,6 +35,16 @@ make replay-webhooks          # warehouse receipt events, including planted dupl
 
 To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6 Luna for small tasks, GPT-6 Sol for reasoning) and `ANTHROPIC_API_KEY` (backup: Claude Haiku 5.5 and Sonnet 5.5). Check the model IDs and prices in `.env` and `src/returnguard/llm/cost.py` against the providers' pages first; only GPT-6 Luna's price is confirmed.
 
+## Explore the data
+
+[`docs/data-map.html`](docs/data-map.html) is an animated map of the synthetic dataset. Pick any of the 6,000 claims by ID, from the example buttons or at random, and it walks the claim through every table join, shows the real row values, flags the planted problems (prompt injection, duplicate webhooks, missing inspections and more) and plots where the claim lands in the policy tiers. Open it in a browser straight from disk, or go to a claim directly with `data-map.html#RC00065`.
+
+It reads `docs/data-map-data.js`, which must stay beside it. Rebuild that file after regenerating the dataset:
+
+```bash
+python scripts/build_data_map.py
+```
+
 ## How a case flows
 
 This matches the "ReturnGuard — Case Flow" whiteboard.
@@ -131,6 +141,7 @@ src/returnguard/
   worker.py, scheduler.py
 db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings
 evals/                   metrics, offline harness, online harness
-scripts/                 dataset generator, claim builders, webhook replay
+scripts/                 dataset generator, claim builders, webhook replay, data map builder
+docs/data-map.html       animated data map: trace any claim through the tables
 data/                    synthetic dataset (truth/ is for evals only; never load it into the agent)
 ```
