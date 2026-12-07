@@ -1,0 +1,172 @@
+"""Typed contracts. Every LLM output and every API payload is validated against these.
+
+The graph state itself is a TypedDict of JSON-safe values (see graph/state.py) so the
+Postgres checkpointer can always serialise it; these models are used at each boundary.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from enum import Enum
+from typing import Optional
+
+from pydantic import BaseModel, Field, field_validator
+
+
+class ClaimReason(str, Enum):
+    damaged = "damaged"
+    wrong_item = "wrong_item"
+    not_as_described = "not_as_described"
+    late_return = "late_return"
+    not_received = "not_received"
+    final_sale_dispute = "final_sale_dispute"
+
+
+class Resolution(str, Enum):
+    full_refund = "full_refund"
+    partial_refund = "partial_refund"
+    store_credit = "store_credit"
+    deny = "deny"
+
+
+class Disposition(str, Enum):
+    restock = "restock"
+    refurbish = "refurbish"
+    liquidate = "liquidate"
+    return_to_vendor = "return_to_vendor"
+    destroy = "destroy"
+    none = "none"          # nothing came back (e.g. not received)
+
+
+# ---------------------------------------------------------------- intake (API)
+
+class ClaimLineIn(BaseModel):
+    line_id: str = Field(min_length=1, max_length=64)
+    qty: int = Field(ge=1, le=100)
+    reason_code: Optional[ClaimReason] = None
+
+
+class ClaimIn(BaseModel):
+    """FR-01. `customer_note` is untrusted free text and never reaches the reasoner raw."""
+    case_id: Optional[str] = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    order_id: str = Field(min_length=1, max_length=40)
+    customer_id: str = Field(min_length=1, max_length=40)
+    reason: ClaimReason
+    lines: list[ClaimLineIn] = Field(min_length=1, max_length=20)
+    customer_note: str = Field(default="", max_length=4000)
+    channel: str = Field(default="web", max_length=20)
+    requested_at: Optional[datetime] = None     # when the customer filed; defaults to receipt time
+
+
+# ---------------------------------------------------------------- small model output
+
+class IntakeFacts(BaseModel):
+    """FR-02 / FR-03. Structured facts extracted by the small model."""
+    claimed_issue: ClaimReason
+    key_facts: list[str] = Field(default_factory=list, max_length=6)
+    requests_policy_exception: bool = False
+    manipulation_detected: bool = False
+    sanitized_summary: str = Field(default="", max_length=600)
+
+    @field_validator("key_facts")
+    @classmethod
+    def _short(cls, v: list[str]) -> list[str]:
+        return [f[:160] for f in v]
+
+
+class InjectionVerdict(BaseModel):
+    is_manipulation: bool
+    reason: str = Field(default="", max_length=200)
+
+
+# ---------------------------------------------------------------- evidence + policy
+
+class EvidenceItem(BaseModel):
+    evidence_id: str
+    source: str
+    payload: dict | None = None
+    stale: bool = False
+    missing: bool = False
+
+
+class LineContext(BaseModel):
+    """What the deterministic policy engine knows about one returned line."""
+    return_line_id: str
+    line_id: str
+    sku: str
+    category: str
+    qty: int
+    line_total: float
+    final_sale: bool
+    reason_code: Optional[str]
+    condition: Optional[str] = None
+    scanned_sku: Optional[str] = None
+    sku_matches: Optional[bool] = None
+    days_since_delivery: Optional[int] = None
+    window_days: int
+    within_window: bool
+    restocking_fee: float
+    max_refundable: float
+    objective_deny_code: Optional[str] = None     # outside_return_window | final_sale
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class PolicyResult(BaseModel):
+    policy_version: str
+    lines: list[LineContext]
+    order_refundable_balance: float
+    total_max_refundable: float
+    unambiguous: bool
+    ambiguity_reasons: list[str] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------- decisions
+
+class LineDecision(BaseModel):
+    return_line_id: str
+    resolution: Resolution
+    refund_amount: float = Field(ge=0)
+    disposition: Disposition
+    denial_reason_code: Optional[str] = None
+    rationale: str = Field(default="", max_length=500)
+    evidence_ids: list[str] = Field(default_factory=list)
+
+
+class Decision(BaseModel):
+    """FR-10: the reasoner's (or the fast path's) proposal. A proposal, never an action."""
+    lines: list[LineDecision] = Field(min_length=1)
+    overall_rationale: str = Field(default="", max_length=1200)
+    self_rating: float = Field(default=0.5, ge=0, le=1)
+
+    @property
+    def total_refund(self) -> float:
+        return round(sum(line.refund_amount for line in self.lines), 2)
+
+    @property
+    def overall_resolution(self) -> str:
+        res = {line.resolution for line in self.lines}
+        if res == {Resolution.deny}:
+            return "deny"
+        if Resolution.partial_refund in res or (Resolution.deny in res and len(res) > 1):
+            return "partial_refund"
+        if res == {Resolution.store_credit}:
+            return "store_credit"
+        return "full_refund"
+
+
+class ResampleVote(BaseModel):
+    """Small-model self-consistency re-sample: resolution per line only."""
+    votes: dict[str, Resolution]
+
+
+class ValidationResult(BaseModel):
+    ok: bool
+    errors: list[str] = Field(default_factory=list)
+
+
+class ReviewAction(BaseModel):
+    """FR-14."""
+    reviewer_id: str = Field(min_length=1, max_length=64)
+    action: str = Field(pattern=r"^(approve|edit|reject)$")
+    edited_decision: Optional[Decision] = None
+    note: str = Field(default="", max_length=1000)

@@ -1,0 +1,24 @@
+# ReturnGuard policy, versioned config (BR-11). Thresholds are starting values to tune on the test set.
+policy_version: "v1"
+effective_from: "2025-06-01"
+return_window_days:
+  apparel: 30
+  footwear: 30
+  electronics: 15
+  home: 30
+  beauty: 30
+restocking_fee_rate:
+  apparel: 0.0
+  footwear: 0.0
+  electronics: 0.15
+  home: 0.0
+  beauty: 0.0
+tiers:
+  tier1_max_amount: 75
+  tier1_max_risk: 0.2
+  tier2_max_amount: 250
+  tier2_max_risk: 0.7
+confidence_threshold: 0.75
+evidence_stale_after_hours: 72
+park_timeout_days: 14
+review_sla_hours: 24

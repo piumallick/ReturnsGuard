@@ -1,0 +1,57 @@
+"""Graph state: JSON-safe values only, so the Postgres checkpointer can always store it.
+Pydantic models (models.py) validate each value at the node that reads it."""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Optional, TypedDict
+
+
+def merge_dicts(a: dict | None, b: dict | None) -> dict:
+    return {**(a or {}), **(b or {})}
+
+
+class ReturnCaseState(TypedDict, total=False):
+    case_id: str
+    claim: dict                       # ClaimIn as dict (raw note included; only intake reads it)
+    status: str                       # processing | requeued | parked | awaiting_review | executing | closed
+
+    facts: dict                       # IntakeFacts
+    manipulation_flagged: bool
+    llm_unavailable: bool
+
+    lock_acquired: bool
+    evidence: Annotated[dict, merge_dicts]   # evidence_id -> EvidenceItem dict
+    order: dict
+    charge: dict
+    inspections: dict                 # return_line_id -> inspection
+    pending_lines: list[str]          # lines still awaiting warehouse receipt
+    park_result: str                  # received | timeout
+    fatal: str                        # evidence we cannot do without is missing
+
+    risk_score: Optional[float]
+    risk_reasons: list[str]
+    risk_unavailable: bool
+
+    policy: dict                      # PolicyResult
+    tier: int
+    escalation_reasons: Annotated[list, operator.add]
+
+    decision: dict                    # Decision (current proposal)
+    decided_by: str
+    validation_errors: list[str]
+    attempts: int
+    validation_failed: bool
+    budget_exceeded: bool
+
+    confidence: Optional[float]
+    confidence_parts: dict
+    route: str                        # auto | human
+
+    case_file: str
+    review_errors: list[str]
+    review: dict
+
+    cost_usd: Annotated[float, operator.add]
+    versions: Annotated[dict, merge_dicts]   # prompt/model versions used
+    decision_id: str

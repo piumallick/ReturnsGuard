@@ -1,0 +1,67 @@
+"""Tier routing (BRD §9.1) and the decision gate (R-06, R-07, R-08). Pure functions."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from returnguard.models import Decision, PolicyResult
+from returnguard.policy.engine import OBJECTIVE_DENY_CODES
+
+
+@dataclass
+class TierResult:
+    tier: int
+    reasons: list[str] = field(default_factory=list)
+
+
+def route_tier(*, policy: PolicyResult, risk_score: float | None, risk_unavailable: bool,
+               kill_switch: bool, rules: dict, claim_reason: str, proof_of_delivery: bool) -> TierResult:
+    t = rules["tiers"]
+    amount = policy.total_max_refundable
+    reasons: list[str] = []
+    if kill_switch:
+        reasons.append("kill switch is on (R-07)")
+    if risk_unavailable or risk_score is None:
+        reasons.append("risk service unavailable (FR-06)")
+    elif risk_score > t["tier2_max_risk"]:
+        reasons.append(f"risk {risk_score:.2f} > {t['tier2_max_risk']}")
+    if amount > t["tier2_max_amount"]:
+        reasons.append(f"amount ${amount:.2f} > ${t['tier2_max_amount']}")
+    if claim_reason == "not_received" and proof_of_delivery:
+        reasons.append("not-received claim against proof of delivery: any denial would rest on suspicion (R-08)")
+    if reasons:
+        return TierResult(3, reasons)
+    if policy.unambiguous and risk_score is not None and risk_score < t["tier1_max_risk"] \
+            and amount < t["tier1_max_amount"]:
+        return TierResult(1, ["policy unambiguous, low risk, low amount"])
+    why = policy.ambiguity_reasons[:3] or ["amount or risk above Tier 1 limits"]
+    return TierResult(2, why)
+
+
+def human_required(*, decision: Decision, tier: int, risk_score: float | None, risk_unavailable: bool,
+                   confidence: float | None, validation_failed: bool, kill_switch: bool,
+                   budget_exceeded: bool, rules: dict) -> list[str]:
+    """The confidence gate. Empty list = may auto-execute. Hard rules win over any score."""
+    t = rules["tiers"]
+    out = []
+    if kill_switch:
+        out.append("kill switch is on (R-07)")
+    if tier == 3:
+        out.append("Tier 3 case (mandatory human)")
+    if validation_failed:
+        out.append("validation failed twice (R-06)")
+    if budget_exceeded:
+        out.append("per-case AI cost cap reached")
+    if risk_unavailable or risk_score is None:
+        out.append("risk service unavailable (R-06)")
+    elif risk_score > t["tier2_max_risk"]:
+        out.append(f"risk {risk_score:.2f} above {t['tier2_max_risk']} (R-06)")
+    if decision.total_refund > t["tier2_max_amount"]:
+        out.append(f"refund ${decision.total_refund:.2f} above ${t['tier2_max_amount']} (R-06)")
+    for line in decision.lines:
+        if line.resolution.value == "deny" and line.denial_reason_code not in OBJECTIVE_DENY_CODES:
+            out.append(f"{line.return_line_id}: denial not based on an objective policy fact (R-08)")
+    if tier == 2 and (confidence is None or confidence < rules["confidence_threshold"]):
+        out.append(f"confidence {confidence if confidence is not None else 'n/a'} below threshold "
+                   f"{rules['confidence_threshold']}")
+    return out

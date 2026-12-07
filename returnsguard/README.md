@@ -1,0 +1,136 @@
+# ReturnGuard
+
+ReturnGuard is an AI agent that resolves retail return exceptions end to end. It follows three rules:
+
+1. The AI recommends; fixed business rules decide.
+2. It never auto-denies a customer on suspicion of abuse.
+3. Every money action happens exactly once.
+
+This repository implements BRD v1.1 and the solution architecture: LangGraph agent workers, deterministic policy and validator, a confidence gate, human review, and a transactional outbox whose relay is the only process holding write keys.
+
+```
+storefront ──POST /claims──▶ API ──enqueue──▶ Redis ──▶ agent workers (LangGraph, Postgres checkpoints)
+                                                          │ read-only keys
+                                                          ▼
+                       Postgres: cases · evidence · decisions · outbox · audit · locks
+                                                          │ validated outbox rows only
+                                                          ▼
+                       outbox relay (write keys) ──▶ WMS disposition → close return → refund (last)
+```
+
+## Quick start
+
+```bash
+cp .env.example .env          # LLM_MODE=fake runs everything offline with no API keys
+make demo                     # Postgres, Redis, Phoenix, mocks, API, 2 workers, relay, scheduler, review UI
+make replay-webhooks          # warehouse receipt events, including planted duplicates
+```
+
+| Service | URL |
+|---|---|
+| API docs | http://localhost:8000/docs |
+| Review UI | http://localhost:8501 |
+| Traces (Arize Phoenix) | http://localhost:6006 |
+| Mock external systems | http://localhost:8100/docs |
+
+To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6 Luna for small tasks, GPT-6 Sol for reasoning) and `ANTHROPIC_API_KEY` (backup: Claude Haiku 5.5 and Sonnet 5.5). Check the model IDs and prices in `.env` and `src/returnguard/llm/cost.py` against the providers' pages first; only GPT-6 Luna's price is confirmed.
+
+## How a case flows
+
+This matches the "ReturnGuard — Case Flow" whiteboard.
+
+| Stage | Node | Kind | What happens |
+|---|---|---|---|
+| Intake | `intake` | Small model + regex | Structured facts; injection screen; the reasoner never sees the raw note |
+| | `acquire_order_lock` | Code | Lease lock per order; if it's taken, the case re-queues after 30 s |
+| | `gather_context` | Code | Order, charge, inspection and history fetched in parallel; stale or missing evidence flagged |
+| | `park` | Interrupt | Waits for the WMS webhook; the scheduler sends a timeout after 14 days |
+| Decide | `risk_score` | Service | If the service is down: medium risk, mandatory human review |
+| | `policy_engine` | Code | Window, final sale, restocking fee, max refundable, ambiguity |
+| | `tier_router` | Code | Tier 1 / 2 / 3 per BRD §9.1 |
+| | `propose_deterministic` / `reasoner` | Code / frontier model | Typed `Decision` per line with cited evidence |
+| | `validator` | Code | R-01 to R-09 plus EV-01; feeds errors back for up to 2 retries |
+| | `confidence_gate` | Code + small model | Composite score with self-consistency re-samples; hard rules override the score |
+| Act | `prepare_case_file`, `hitl_review` | Frontier model + human | Approve, edit (re-validated) or reject; 24 h SLA |
+| | `executor` | Code | Decision, outbox rows and audit event in one transaction |
+| | relay | Code | Re-checks the balance, uses idempotency keys, runs the saga, notifies, releases the lock |
+
+## Where each BRD requirement lives
+
+| Requirement | Code |
+|---|---|
+| R-01 to R-09, EV-01 | `guardrails/validator.py`, `policy/engine.py`, `policy/tiers.py` |
+| BR-05, FR-16, FR-17 (exactly once, saga) | `execution/outbox.py`, `execution/relay.py`, `execution/saga.py`, `execution/effects.py` |
+| BR-15, R-09 (per-order lock) | `execution/lock.py` plus the balance re-check in the relay |
+| BR-08, R-07 (kill switch) | `settings` table; `tiers.py` forces humans; the relay runs only human-approved effects |
+| FR-03 (manipulation) | `guardrails/injection.py` plus the injection classifier prompt |
+| FR-20, PII | `observability.py`, `guardrails/pii.py`; every prompt and trace is masked |
+| BR-11 (policy as config) | `policy/policy_v1.yaml`, pinned per decision |
+| A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
+| Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |
+| Reviewer aid: similar past cases | `precedents.py`, `llm/embeddings.py`, `case_profile` table (pgvector) |
+
+## Similar past cases (reviewer aid)
+
+The review UI shows each escalated case's closest resolved precedents, using retrieval over ReturnGuard's own decisions.
+
+- **What is matched:** a profile built from the structured policy facts (category, claimed reason, inspected condition, SKU match, return window, final sale, amount band, conflicts) plus the masked intake summary. It never includes the raw customer note, and a summary flagged for manipulation is left out.
+- **What is excluded:** the risk score, and other cases from the same customer. Precedent is about the claim and the evidence, not suspicion of the person (rule 2). The customer's own history is already in the evidence.
+- **What is returned:** resolved cases with the same claim reason, the latest decision per case, and whether a human or the system decided it.
+- **Never sent to a model.** Precedents don't change the proposal, the tier or the confidence gate. The AI never sees them, so an earlier customer's text can't steer a new case.
+- **Flow:** `prepare_case_file` profiles and embeds an escalated case immediately; `executor` saves a profile for every decided case; the scheduler embeds pending profiles every 10 s; `GET /review/cases/{id}/similar` runs a pgvector cosine search (HNSW index with iterative scan).
+- **Embeddings:** fake mode uses deterministic feature hashing, which measures word overlap, not meaning. Live mode uses OpenAI `text-embedding-3-small` at 512 dimensions; Anthropic has no embeddings API, so without `OPENAI_API_KEY` the panel shows none. Switching models re-embeds automatically, and search only compares vectors from the same model.
+- **Requires pgvector:** compose uses `pgvector/pgvector:pg16`. To run natively on Postgres 16, build pgvector from source (Homebrew's formula only targets Postgres 18 and 19).
+
+## Evaluation
+
+```bash
+python -m evals.offline                 # deterministic core vs 400 golden cases (no services)
+python -m evals.offline --rules-only    # baseline B1
+make eval                               # full stack, O1–O8 scorecard; blocks on any unsafe action
+make eval-chaos                         # outage simulation (O6)
+```
+
+Ablations use the environment switches `EVAL_NO_VALIDATOR`, `EVAL_NO_FAST_PATH`, `EVAL_NO_SELF_CONSISTENCY` and `EVAL_RULES_ONLY`.
+
+Offline results at this commit:
+
+| | Auto-resolve | Accuracy | Unsafe auto-refunds | Escalation recall | Fraud-based auto-denials |
+|---|---|---|---|---|---|
+| Fake reasoner | 71.5% | 99.5% | 0 | 100% | 0 |
+| B1 rules-only | 58.2% | 78.2% | 0 | 100% | 0 |
+
+**Read these carefully.** The fake reasoner shares logic with the reference labels, so its accuracy is circular. It proves the plumbing, not model quality. The useful result is that the rules-only baseline makes wrong proposals 22% of the time, yet the guardrails still allow zero unsafe actions. Real model numbers come from `make eval` with `LLM_MODE=live`, after hand-reviewing about 50 labels (see `data/DATA_README.md`).
+
+## Design decisions beyond the BRD
+
+- **Lease lock instead of `pg_advisory_lock`:** advisory locks die with the database session, but a case can hold its order through a 14-day park or a 24 h review.
+- **Tier 3 cases still get an AI proposal:** the gate always forces a human, but the reviewer gets a starting point.
+- **Reject means a human denial:** the denial runs through the executor, so the store record is closed consistently.
+- **Inspections without a condition code count as missing evidence:** they cannot support a refund (FR-05, R-05), so those cases go to a human.
+- **EV-01 evidence-consistency rule:** the system cannot fully refund a claim the inspection contradicts. Offline evals found this gap; humans can still decide otherwise.
+
+## Not yet verified
+
+The pure core has been run: policy, tiers, validator, confidence, guardrails, effects, the fake router and the offline evals, with 22 tests passing. The LangGraph, Postgres, Redis and FastAPI wiring compiles but has not been run end to end yet; `make demo` and the `stack-eval` CI job are the first real test. Open BRD questions, such as who is notified on an SLA breach and the confidence threshold at launch, are marked in code and the architecture doc.
+
+## Layout
+
+```
+src/returnguard/
+  api/main.py            intake, status, WMS webhook, review, kill switch, metrics
+  graph/                 state.py, nodes.py, build.py
+  precedents.py          similar past cases for reviewers (profile, index, search)
+  policy/                engine.py, tiers.py, loader.py, policy_v1.yaml
+  guardrails/            validator, confidence, injection, pii, budget
+  llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
+  execution/             lock, effects, outbox, relay, saga
+  tools/                 typed async clients with retry and circuit breaker
+  mocks/app.py           store, payments, WMS and risk, backed by the dataset, with fault injection
+  review_ui/app.py       Streamlit reviewer and ops UI
+  worker.py, scheduler.py
+db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings
+evals/                   metrics, offline harness, online harness
+scripts/                 dataset generator, claim builders, webhook replay
+data/                    synthetic dataset (truth/ is for evals only; never load it into the agent)
+```

@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Lint
+        run: ruff check src tests evals scripts
+      - name: Unit tests + offline release gate
+        run: pytest -q
+      - name: Offline scorecards (fake reasoner and rules-only baseline B1)
+        run: |
+          python -m evals.offline --out evals/scorecard_offline.md
+          python -m evals.offline --rules-only --out evals/scorecard_offline_b1.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scorecards
+          path: evals/scorecard_offline*.md
+
+  stack-eval:
+    # Full stack in fake LLM mode: exactly-once, duplicate webhooks, outage behaviour.
+    runs-on: ubuntu-latest
+    needs: test-and-gate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install httpx
+      - run: cp .env.example .env && docker compose up -d --build
+      - run: sleep 20 && curl -sf http://localhost:8000/healthz
+      - name: Golden set, no faults
+        run: python -m evals.run --out evals/scorecard_stack.md --concurrency 6
+      - name: Golden set, chaos faults (O6)
+        run: |
+          FAULT_PROFILE=chaos docker compose up -d mocks
+          python -m evals.run --fault chaos --out evals/scorecard_chaos.md --concurrency 6 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stack-scorecards
+          path: evals/scorecard_*.md

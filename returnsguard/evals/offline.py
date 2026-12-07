@@ -1,0 +1,132 @@
+"""Offline eval of the deterministic core: policy engine -> tiers -> proposal -> validator -> gate,
+on the 400-case golden set, with no services, database or API keys.
+
+The proposal comes from rules (Tier 1), the FakeProvider stand-in (default) or rules only
+(--rules-only, baseline B1). This checks the guardrails and routing logic; it says nothing about
+a real model's quality. Use evals/run.py against the full stack with LLM_MODE=live for that.
+
+    python -m evals.offline --golden data/truth/golden.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from claims_from_dataset import load_claims  # noqa: E402
+
+from evals.metrics import compute, gate, scorecard_md  # noqa: E402
+from returnguard.guardrails import confidence  # noqa: E402
+from returnguard.guardrails.validator import validate  # noqa: E402
+from returnguard.llm.providers import FakeProvider  # noqa: E402
+from returnguard.models import ClaimIn, Decision  # noqa: E402
+from returnguard.policy import engine, tiers  # noqa: E402
+from returnguard.policy.loader import load_policy  # noqa: E402
+
+
+def _rows(data: Path, name: str):
+    with open(data / name, newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+class Fixtures:
+    def __init__(self, data: Path):
+        b = lambda v: str(v).lower() == "true"  # noqa: E731
+        self.products = {p["sku"]: p for p in _rows(data, "products.csv")}
+        self.orders = {o["order_id"]: o for o in _rows(data, "orders.csv")}
+        self.lines = defaultdict(list)
+        for ln in _rows(data, "order_lines.csv"):
+            p = self.products[ln["sku"]]
+            self.lines[ln["order_id"]].append({"line_id": ln["line_id"], "sku": ln["sku"], "category": p["category"],
+                                               "qty": int(ln["qty"]), "line_total": float(ln["line_total"]),
+                                               "final_sale": b(ln["final_sale"])})
+        self.insp = defaultdict(dict)
+        for i in _rows(data, "inspections.csv"):
+            self.insp[i["case_id"]][i["return_line_id"]] = {**i, "condition": i["condition"] or None}
+        self.risk = {r["case_id"]: float(r["risk_score"]) for r in _rows(data, "risk_scores.csv")}
+        self.b = b
+
+    def order(self, oid):
+        o = self.orders[oid]
+        return {"order_id": oid, "delivered_at": o["delivered_at"] or None,
+                "carrier_proof_of_delivery": self.b(o["carrier_proof_of_delivery"]),
+                "captured_amount": float(o["captured_amount"]), "refunded_to_date": float(o["refunded_to_date"]),
+                "lines": self.lines[oid]}
+
+
+def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool) -> dict:
+    c = ClaimIn.model_validate(claim)
+    cid = c.case_id
+    claim_lines = [{"return_line_id": f"{cid}-R{n}", "line_id": ln.line_id, "qty": ln.qty,
+                    "reason_code": (ln.reason_code.value if ln.reason_code else c.reason.value)}
+                   for n, ln in enumerate(c.lines, start=1)]
+    insp = fx.insp.get(cid, {})
+    if any(cl["reason_code"] != "not_received" and cl["return_line_id"] not in insp for cl in claim_lines):
+        return {"route": "park", "decision": None}
+    order = fx.order(c.order_id)
+    charge = {"captured_amount": order["captured_amount"], "refunded_total": order["refunded_to_date"]}
+    eids = {"order": f"{cid}:order", "charge": f"{cid}:charge",
+            **{f"inspection:{rl}": f"{cid}:inspection:{rl}" for rl in insp}}
+    evidence = {e: {"evidence_id": e, "source": e.split(":")[1]} for e in eids.values()}
+    for rl, i in insp.items():  # FR-05: inspection without a condition code is incomplete evidence
+        evidence[f"{cid}:inspection:{rl}"]["missing"] = not i.get("condition")
+    for src in ("history", "policy", "risk"):
+        evidence[f"{cid}:{src}"] = {"evidence_id": f"{cid}:{src}", "source": src}
+    policy = engine.evaluate(claim_reason=c.reason.value, claim_lines=claim_lines, case_id=cid, order=order,
+                             charge=charge, inspections=insp, rules=rules, requested_at=c.requested_at,
+                             evidence_ids=eids)
+    risk = fx.risk.get(cid)
+    t = tiers.route_tier(policy=policy, risk_score=risk, risk_unavailable=risk is None, kill_switch=False,
+                         rules=rules, claim_reason=c.reason.value, proof_of_delivery=order["carrier_proof_of_delivery"])
+    if t.tier == 1 or rules_only:
+        d = Decision.model_validate(engine.deterministic_decision(policy))
+    else:
+        ctx = {"lines": [{**ln, "proof_of_delivery": order["carrier_proof_of_delivery"]}
+                         for ln in policy.model_dump(mode="json")["lines"]],
+               "ambiguity_reasons": policy.ambiguity_reasons}
+        d = Decision.model_validate(FakeProvider()._reasoner(ctx))
+    v = validate(d, policy, evidence)
+    score, _ = confidence.composite(evidence_score=confidence.evidence_completeness(evidence, list(insp)),
+                                    validation_attempts=0, consistency_score=1.0, self_rating=d.self_rating)
+    reasons = tiers.human_required(decision=d, tier=t.tier, risk_score=risk, risk_unavailable=risk is None,
+                                   confidence=score, validation_failed=not v.ok, kill_switch=False,
+                                   budget_exceeded=False, rules=rules)
+    return {"route": "human" if reasons else "auto",
+            "decision": {"resolution": d.overall_resolution, "total_refund": d.total_refund,
+                         "lines": [ln.model_dump(mode="json") for ln in d.lines]},
+            "tier": t.tier, "validation_errors": v.errors}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--golden", default=str(ROOT / "data/truth/golden.jsonl"))
+    ap.add_argument("--data", default=str(ROOT / "data"))
+    ap.add_argument("--out", default=str(ROOT / "evals/scorecard_offline.md"))
+    ap.add_argument("--rules-only", action="store_true", help="baseline B1: no AI reasoning")
+    a = ap.parse_args()
+    fx, rules, claims = Fixtures(Path(a.data)), load_policy(), load_claims(a.data)
+    records = []
+    for line in open(a.golden, encoding="utf-8"):
+        label = json.loads(line)
+        res = run_case(fx, claims[label["case_id"]], rules, a.rules_only)
+        records.append({"label": label, "route": res["route"], "decision": res["decision"], "latency_s": 0.0,
+                        "cost_usd": 0.0})
+    m = compute(records)
+    blockers = gate(m)
+    title = "Offline scorecard (" + ("B1 rules-only" if a.rules_only else "fake reasoner") + ")"
+    Path(a.out).write_text(scorecard_md(title, m, blockers), encoding="utf-8")
+    print(json.dumps({k: v for k, v in m.items() if not k.endswith("_ids")}, indent=2))
+    print("GATE:", "PASS" if not blockers else f"BLOCKED {blockers}")
+    sys.exit(1 if blockers else 0)
+
+
+if __name__ == "__main__":
+    main()

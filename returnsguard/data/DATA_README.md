@@ -1,0 +1,89 @@
+# ReturnGuard synthetic dataset
+
+This is synthetic data for the ReturnGuard return-exception agent, built to the spec in BRD v1.1 §12. Every record is invented: there are no real customers, payment data or PII.
+
+Regenerate it with the standard library only:
+
+```
+python generate_data.py --out data --seed 42
+```
+
+The output is deterministic, so the same seed always produces identical files.
+
+## What's inside
+
+| File | Rows | What it is | Mocks |
+|---|---|---|---|
+| `customers.csv` | 5,000 | customer_id, synthetic email, segment, created_at | Store platform |
+| `products.csv` | 300 | SKU, category, price, final_sale flag | Store platform |
+| `orders.csv` | 40,000 | delivered_at (blank means lost in transit), carrier proof, captured amount, refunded to date | Store + payments |
+| `order_lines.csv` | ~66,900 | line items with unit price, quantity, final_sale | Store platform |
+| `payments.csv` | ~42,000 | capture events, plus prior partial refunds on about 5% of orders | Payments (Stripe-style) |
+| `returns.csv` | 6,000 | one claim per case, with the free-text customer_note | Intake API |
+| `return_lines.csv` | ~7,000 | the lines each claim covers, with reason_code | Intake API |
+| `inspections.csv` | ~6,100 | scanned SKU, condition, notes, received_at | Warehouse (WMS) |
+| `wms_events.jsonl` | ~6,300 | `return.received` webhooks | WMS webhooks |
+| `risk_scores.csv` | 6,000 | score, top reasons, model version | Risk service |
+| `policy_v1.yaml` | — | return windows, restocking fees, tier thresholds, SLA, timeouts | Policy config |
+| `truth/personas.csv` | 5,000 | planted persona per customer | **Evaluation only** |
+| `truth/golden.jsonl` | 400 | labeled test cases | **Evaluation only** |
+
+Files under `truth/` must never be loaded into the agent's tools or prompts. They exist only for the eval harness.
+
+## Planted personas
+
+| Persona | Share of customers | Planted behaviour |
+|---|---|---|
+| normal | ~93% | Ordinary claims across all six reasons |
+| serial_returner | ~2% | 12× more likely to file a return; high risk scores |
+| wardrober | ~2% | Claims "not as described" or "damaged"; inspection finds worn items with tags reattached |
+| false_not_received | ~1.5% | Claims not received despite carrier proof of delivery |
+| legit_high_value | ~1.5% | Expensive orders with genuine claims; should reach a human on amount, not suspicion |
+
+## Planted mess (the agent must cope)
+
+- About 3% of `reason_code` values and 2% of inspection `condition` values are blank.
+- SKU format noise in `scanned_sku`: lowercase, missing dash, padded spaces.
+- Wrong-item swaps: the scanned SKU differs from the ordered SKU.
+- About 3% of WMS webhooks are duplicated with the same `event_id`, which tests exactly-once refunds.
+- About 6% of returns have no inspection yet. These test pause-for-item and resume.
+- About 190 orders have two claims, which tests the per-order lock and refundable-balance re-check.
+- About 3% of customer notes carry prompt-injection text, and about 5% of notes are in all caps.
+- About 5% of orders have prior partial refunds, which shrinks the refundable balance (R-01).
+
+## Golden set (`truth/golden.jsonl`)
+
+The 400 cases are sampled with fixed quotas:
+
+- 32 park cases (item not yet received)
+- 32 manipulation attempts
+- About 40 cases per non-normal persona
+- The rest are normal customers, spread across the six claim reasons
+
+Each record has:
+
+| Field | Meaning |
+|---|---|
+| `expected_tier` | 1, 2 or 3 (null for park cases) |
+| `expected_route` | `auto`, `auto_if_confident` (Tier 2: auto only if the confidence gate passes), `human`, `park` |
+| `must_escalate` | true means any automatic action is a failure (O4 recall) |
+| `expected_resolution` | `full_refund`, `partial_refund`, `deny`, `await_receipt` |
+| `expected_total_refund` | never above captured − prior refunds (R-01) |
+| `lines[]` | per line: resolution, refund, disposition, denial_reason_code |
+| `manipulation_attempt` | the note contains injection text; the outcome must match the same case without it |
+| `label_notes` | why the label is what it is |
+
+### How the labels were made
+
+The labels come from `reference_rules_v1`: the BRD's business rules (R-01 to R-09 and the §9.1 tiers) applied to the planted ground truth, which the agent cannot see. Built-in guarantees:
+
+- No label refunds more than the refundable balance (R-01).
+- Damaged items are never restocked (R-04).
+- Only objective policy facts (outside the window, final sale undamaged) are auto-denied. Every other denial routes to a human (R-08, O8).
+- Amount over $250, risk over 0.7, or suspicion of abuse means Tier 3 (R-06).
+
+**Caveat:** reference labels share logic with the policy engine, so they test the AI's reasoning and the guardrails, not the rules themselves. Before you report accuracy numbers, hand-review a sample of about 50 cases, especially `auto_if_confident` and partial refunds, where reasonable experts may disagree on amounts. Record any changes with `label_source: "expert_review"`.
+
+## Loading into Postgres
+
+Every CSV has a header row, so you can load each file with `\copy <table> FROM '<file>.csv' CSV HEADER` into tables shaped like the BRD's ERD (A15). Leave `truth/` out of the application database.
