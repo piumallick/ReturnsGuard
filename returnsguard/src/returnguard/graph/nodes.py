@@ -163,7 +163,8 @@ async def gather_context(state):
 # ---------------------------------------------------------------- 4. pause for the item
 
 async def park(state):
-    await db.set_case(state["case_id"], status="parked", parked_at=datetime.now(timezone.utc))
+    await db.set_case(state["case_id"], status="parked", parked_at=datetime.now(timezone.utc),
+                      cost_usd=round(state.get("cost_usd", 0.0), 6))  # a parked case may never finalize
     await db.audit(state["case_id"], "parked_awaiting_receipt", {"lines": state.get("pending_lines", [])})
     resume = interrupt({"waiting_for": "warehouse_receipt", "lines": state.get("pending_lines", [])})
     event = (resume or {}).get("event", "received")
@@ -327,9 +328,10 @@ async def confidence_gate(state):
 async def prepare_case_file(state):
     reasons = list(dict.fromkeys(state.get("escalation_reasons", [])))  # de-duplicate, keep order
     summary = None
+    u: dict = {}
     if not state.get("llm_unavailable") and state.get("policy"):
         ctx = {**_case_context(state), "escalation_reasons": reasons, "proposal": state.get("decision")}
-        res, _u = await _llm(state, "case_file", ctx, CaseFileOut)
+        res, u = await _llm(state, "case_file", ctx, CaseFileOut)
         summary = res.obj.summary if res else None
     if summary is None:
         summary = (f"Claim: {state['claim']['reason']}. Escalated: {'; '.join(reasons) or 'n/a'}. "
@@ -343,8 +345,13 @@ async def prepare_case_file(state):
     await db.set_case(state["case_id"], status="awaiting_review", case_file=case_file,
                       escalation_reason="; ".join(reasons)[:1000])
     await db.audit(state["case_id"], "escalated_to_human", {"reasons": reasons})
-    extra_cost = await _index_for_review(state)
-    return {"case_file": summary, "status": "awaiting_review", "route": "human", "cost_usd": extra_cost}
+    extra_cost = u.get("cost_usd", 0.0) + await _index_for_review(state)
+    # The case now waits at hitl_review and may never reach finalize, so persist the spend here too.
+    await db.set_case(state["case_id"], cost_usd=round(state.get("cost_usd", 0.0) + extra_cost, 6))
+    out = {"case_file": summary, "status": "awaiting_review", "route": "human", "cost_usd": extra_cost}
+    if u.get("versions"):
+        out["versions"] = u["versions"]
+    return out
 
 
 async def _index_for_review(state) -> float:
