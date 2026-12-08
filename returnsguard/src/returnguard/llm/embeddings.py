@@ -63,7 +63,9 @@ class FakeEmbedder:
 class OpenAIEmbedder:
     def __init__(self, api_key: str, model: str, timeout: float):
         from openai import AsyncOpenAI  # lazy, as in llm/providers.py
-        self.client = AsyncOpenAI(api_key=api_key, max_retries=1)
+
+        from returnguard.observability import wrap_llm_client
+        self.client = wrap_llm_client(AsyncOpenAI(api_key=api_key, max_retries=1), "openai")
         self.api_model = model
         self.model = f"{model}@{EMBED_DIMS}"
         self.timeout = timeout

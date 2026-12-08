@@ -8,7 +8,6 @@ x-app: &app
     DATABASE_URL: postgresql://returnguard:returnguard@postgres:5432/returnguard
     REDIS_URL: redis://redis:6379/0
     MOCKS_BASE_URL: http://mocks:8100
-    OTEL_EXPORTER_OTLP_ENDPOINT: http://phoenix:6006/v1/traces
     EXTERNAL_WRITE_KEY: ""          # cleared for everything except the relay
   depends_on:
     postgres: { condition: service_healthy }
@@ -32,10 +31,6 @@ services:
   redis:
     image: redis:7
     ports: ["6379:6379"]
-
-  phoenix:
-    image: arizephoenix/phoenix:latest
-    ports: ["6006:6006"]
 
   mocks:
     <<: *app
@@ -63,7 +58,6 @@ services:
       DATABASE_URL: postgresql://returnguard:returnguard@postgres:5432/returnguard
       MOCKS_BASE_URL: http://mocks:8100
       EXTERNAL_WRITE_KEY: ${EXTERNAL_WRITE_KEY:-dev-write-key}
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://phoenix:6006/v1/traces
 
   scheduler:
     <<: *app

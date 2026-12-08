@@ -15,7 +15,7 @@ demo: up          ## full stack + 25 sample claims
 	python scripts/submit_sample_claims.py --n 25
 	@echo "API      http://localhost:8000/docs"
 	@echo "Review   http://localhost:8501"
-	@echo "Traces   http://localhost:6006"
+	@echo "Traces   https://smith.langchain.com (project: $$LANGSMITH_PROJECT, if LANGSMITH_TRACING=true)"
 
 down:
 	docker compose down -v

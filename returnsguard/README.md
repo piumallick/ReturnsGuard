@@ -22,7 +22,7 @@ storefront ──POST /claims──▶ API ──enqueue──▶ Redis ──�
 
 ```bash
 cp .env.example .env          # LLM_MODE=fake runs everything offline with no API keys
-make demo                     # Postgres, Redis, Phoenix, mocks, API, 2 workers, relay, scheduler, review UI
+make demo                     # Postgres, Redis, mocks, API, 2 workers, relay, scheduler, review UI
 make replay-webhooks          # warehouse receipt events, including planted duplicates
 ```
 
@@ -30,7 +30,7 @@ make replay-webhooks          # warehouse receipt events, including planted dupl
 |---|---|
 | API docs | http://localhost:8000/docs |
 | Review UI | http://localhost:8501 |
-| Traces (Arize Phoenix) | http://localhost:6006 |
+| Traces (LangSmith) | https://smith.langchain.com, project `LANGSMITH_PROJECT` |
 | Mock external systems | http://localhost:8100/docs |
 
 To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6 Luna for every task, small and reasoning; set `FRONTIER_MODEL_PRIMARY` to use a larger model for reasoning) and `ANTHROPIC_API_KEY` (backup: Claude Haiku 5.5 and Sonnet 5.5). Check the model IDs and prices in `.env` and `src/returnguard/llm/cost.py` against the providers' pages first; only GPT-6 Luna's price is confirmed.
@@ -74,7 +74,7 @@ This matches the "ReturnGuard — Case Flow" whiteboard.
 | BR-15, R-09 (per-order lock) | `execution/lock.py` plus the balance re-check in the relay |
 | BR-08, R-07 (kill switch) | `settings` table; `tiers.py` forces humans; the relay runs only human-approved effects |
 | FR-03 (manipulation) | `guardrails/injection.py` plus the injection classifier prompt |
-| FR-20, PII | `observability.py`, `guardrails/pii.py`; every prompt and trace is masked |
+| FR-20, PII | `observability.py` (LangSmith), `guardrails/pii.py`; every prompt and trace is masked |
 | BR-11 (policy as config) | `policy/policy_v1.yaml`, pinned per decision |
 | A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
 | Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |

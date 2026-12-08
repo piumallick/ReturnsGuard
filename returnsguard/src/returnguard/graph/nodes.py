@@ -61,6 +61,7 @@ async def _llm(state, task: str, context: dict, out_model):
                 sp.set_attribute("llm.model", res.model)
                 sp.set_attribute("llm.cost_usd", res.cost_usd)
                 sp.set_attribute("llm.failover", res.failover)
+                sp.set_attribute("llm.prompt_version", res.prompt_version)
         return res, {"cost_usd": res.cost_usd, "versions": {f"{task}_prompt": res.prompt_version,
                                                              f"{task}_model": res.model}}
     except LLMUnavailable as exc:

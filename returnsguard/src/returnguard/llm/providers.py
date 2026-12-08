@@ -36,7 +36,9 @@ class OpenAIProvider:
 
     def __init__(self, api_key: str):
         from openai import AsyncOpenAI  # lazy
-        self.client = AsyncOpenAI(api_key=api_key, max_retries=1)
+
+        from returnguard.observability import wrap_llm_client
+        self.client = wrap_llm_client(AsyncOpenAI(api_key=api_key, max_retries=1), "openai")
 
     async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout):
         resp = await self.client.chat.completions.create(
@@ -55,7 +57,9 @@ class AnthropicProvider:
 
     def __init__(self, api_key: str):
         from anthropic import AsyncAnthropic  # lazy
-        self.client = AsyncAnthropic(api_key=api_key, max_retries=1)
+
+        from returnguard.observability import wrap_llm_client
+        self.client = wrap_llm_client(AsyncAnthropic(api_key=api_key, max_retries=1), "anthropic")
 
     async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout):
         resp = await self.client.messages.create(
