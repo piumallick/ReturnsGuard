@@ -143,6 +143,22 @@ async def similar_cases(case_id: str, k: int = 5):
     return await precedents.search(case_id, k=max(1, min(k, 20)))
 
 
+@app.get("/review/accepted", dependencies=[Depends(reviewer_auth)])
+async def accepted_claims(limit: int = 500):
+    """Claims whose latest decision grants a refund (full or partial), newest first. Read-only."""
+    async with db.conn() as c:
+        cur = await c.execute("""
+            SELECT c.case_id, c.order_id, c.customer_id, c.claim->>'reason' AS claim_reason, c.tier, c.status,
+                   c.composite_confidence, d.resolution, d.refund_amount, d.decided_by, d.rationale, d.lines,
+                   d.created_at AS decided_at, c.resolved_at
+              FROM return_case c
+              JOIN LATERAL (SELECT * FROM decision d WHERE d.case_id = c.case_id
+                             ORDER BY created_at DESC LIMIT 1) d ON true
+             WHERE d.resolution <> 'deny'
+             ORDER BY d.created_at DESC LIMIT %s""", (max(1, min(limit, 5000)),))
+        return await cur.fetchall()
+
+
 @app.post("/review/cases/{case_id}/action", status_code=202, dependencies=[Depends(reviewer_auth)])
 async def review_action(case_id: str, action: ReviewAction, request: Request):
     case = await db.get_case(case_id)
