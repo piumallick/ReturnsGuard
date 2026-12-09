@@ -11,14 +11,23 @@ from datetime import datetime, timedelta, timezone
 
 from langgraph.types import interrupt
 
-from returnguard import db, precedents
+from returnguard import customer_message, db, precedents
 from returnguard.config import get_settings
 from returnguard.execution import lock
 from returnguard.execution.outbox import commit_decision
 from returnguard.guardrails import budget, confidence, injection
-from returnguard.guardrails.validator import validate
+from returnguard.guardrails.validator import validate, validate_customer_message
 from returnguard.llm.router import CaseFileOut, LLMUnavailable, get_router
-from returnguard.models import ClaimIn, Decision, InjectionVerdict, IntakeFacts, PolicyResult, ResampleVote, ReviewAction
+from returnguard.models import (
+    ClaimIn,
+    CustomerMessage,
+    Decision,
+    InjectionVerdict,
+    IntakeFacts,
+    PolicyResult,
+    ResampleVote,
+    ReviewAction,
+)
 from returnguard.observability import span
 from returnguard.policy import engine, tiers
 from returnguard.policy.loader import load_policy
@@ -110,7 +119,9 @@ async def acquire_order_lock(state):
     if not got:
         await db.audit(state["case_id"], "requeued_order_locked", {"order_id": state["claim"]["order_id"]})
         return {"lock_acquired": False, "status": "requeued"}
-    return {"lock_acquired": True}
+    # Overwrite a "requeued" left by an earlier attempt: park interrupts before it returns a status,
+    # and a stale "requeued" made the worker retry a parked case until it gave up, still holding the lock.
+    return {"lock_acquired": True, "status": "processing"}
 
 
 # ---------------------------------------------------------------- 3. evidence fan-out
@@ -289,6 +300,9 @@ async def validator(state):
     return out
 
 
+VOTE_TASKS = ("resample", "resample_alt")
+
+
 async def confidence_gate(state):
     s = get_settings()
     rules = load_policy()
@@ -300,16 +314,19 @@ async def confidence_gate(state):
     votes: list[dict] = []
     if state["tier"] == 2 and not s.eval_no_self_consistency:
         ctx = _case_context(state)
-        for _ in range(s.self_consistency_samples):
-            res, u = await _llm(state, "resample", ctx, ResampleVote)
+        # Alternate two differently-worded prompts so the votes are less likely to share one blind spot.
+        for i in range(s.self_consistency_samples):
+            res, u = await _llm(state, VOTE_TASKS[i % len(VOTE_TASKS)], ctx, ResampleVote)
             if res is None:
                 updates.update({k: v for k, v in u.items() if k != "escalation_reasons"})
                 break
             updates["cost_usd"] = updates.get("cost_usd", 0) + u["cost_usd"]
-            votes.append({k: v.value for k, v in res.obj.votes.items()})
+            updates.setdefault("versions", {}).update(u.get("versions", {}))
+            votes.append(res.obj.as_vote())
+    max_by_line = {ln["return_line_id"]: float(ln["max_refundable"]) for ln in policy["lines"]}
     score, parts = confidence.composite(
         evidence_score=ev_score, validation_attempts=state.get("attempts", 0),
-        consistency_score=1.0 if state["tier"] == 1 else confidence.consistency(decision, votes),
+        consistency_score=1.0 if state["tier"] == 1 else confidence.consistency(decision, votes, max_by_line),
         self_rating=decision.self_rating)
     reasons = tiers.human_required(
         decision=decision, tier=state["tier"], risk_score=state.get("risk_score"),
@@ -319,7 +336,7 @@ async def confidence_gate(state):
     route = "human" if reasons else "auto"
     await db.set_case(state["case_id"], composite_confidence=score)
     await db.audit(state["case_id"], "confidence_gate", {"score": score, "parts": parts, "route": route,
-                                                          "reasons": reasons})
+                                                          "reasons": reasons, "votes": len(votes)})
     return {**updates, "confidence": score, "confidence_parts": parts, "route": route,
             "escalation_reasons": reasons}
 
@@ -401,19 +418,56 @@ async def hitl_review(state):
 
 # ---------------------------------------------------------------- 9. execute + finalize
 
+MESSAGE_ATTEMPTS = 2
+
+
+async def draft_customer_message(state, decision: Decision) -> tuple[dict, dict]:
+    """Draft the outcome message and check it against the decision (CM rules in the validator).
+    Falls back to the deterministic template if the AI is unavailable or fails the check twice,
+    so a message always exists and never states more than was decided. Returns (message, updates)."""
+    case_id = state["case_id"]
+    ctx = customer_message.context(case_id, decision, customer_message.item_labels(state),
+                                   (state.get("facts") or {}).get("sanitized_summary", ""))
+    method = ctx["refund_method"]
+    updates: dict = {"cost_usd": 0.0}
+    errors: list[str] = []
+    if not state.get("llm_unavailable"):
+        for _ in range(MESSAGE_ATTEMPTS):
+            res, u = await _llm(state, "customer_message", {**ctx, "validator_errors": errors} if errors else ctx,
+                                CustomerMessage)
+            updates["cost_usd"] += u.get("cost_usd", 0.0)
+            if u.get("versions"):
+                updates["versions"] = u["versions"]
+            if res is None:
+                break
+            check = validate_customer_message(res.obj, decision, method=method)
+            if check.ok:
+                await db.audit(case_id, "customer_message_drafted", {"source": "ai", "retries": len(errors) > 0})
+                return {**res.obj.model_dump(mode="json"), "source": "ai"}, updates
+            errors = check.errors
+    msg = customer_message.template_from_context(ctx)
+    tmpl_check = validate_customer_message(msg, decision, method=method)  # built from the decision: should pass
+    if not tmpl_check.ok:
+        log.error("customer message template failed its own check for %s: %s", case_id, tmpl_check.errors)
+    await db.audit(case_id, "customer_message_drafted", {"source": "template", "ai_errors": errors[:5]})
+    return {**msg.model_dump(mode="json"), "source": "template"}, updates
+
+
 async def executor(state):
     decision = Decision.model_validate(state["decision"])
     versions = state.get("versions", {})
+    message, msg_updates = await draft_customer_message(state, decision)
     did = await commit_decision(
         case_id=state["case_id"], order_id=state["claim"]["order_id"], decision=decision,
         decided_by=state.get("decided_by", "system"), policy_version=load_policy()["policy_version"],
         prompt_version=versions.get("reasoner_prompt"), model_version=versions.get("reasoner_model"),
-        received_lines=set(state.get("inspections", {})))
+        received_lines=set(state.get("inspections", {})), customer_message=message,
+        customer_id=state["claim"].get("customer_id"))
     try:  # future precedent; the scheduler embeds it. Never blocks execution.
         await precedents.save_profile(state)
     except Exception as exc:  # noqa: BLE001
         log.warning("precedent profile not saved for %s: %s", state["case_id"], exc)
-    return {"decision_id": did, "status": "executing"}
+    return {"decision_id": did, "status": "executing", **msg_updates}
 
 
 async def finalize(state):

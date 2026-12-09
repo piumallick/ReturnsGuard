@@ -16,7 +16,8 @@ from pydantic import BaseModel
 
 from returnguard import db, precedents
 from returnguard.config import get_settings
-from returnguard.models import ClaimIn, ReviewAction
+from returnguard.llm.router import LLMUnavailable, get_router
+from returnguard.models import ClaimIn, ReviewAction, ReviewerAnswer, ReviewerQuestion
 from returnguard.observability import setup_tracing
 
 
@@ -29,6 +30,9 @@ async def lifespan(app: FastAPI):
     await app.state.redis.close()
     await db.close_pool()
 
+
+# Eval runs prefix case IDs ("e1765__RC00042"); keep them out of the reviewer and ops views.
+NOT_EVAL = "case_id NOT LIKE '%%\\_\\_%%'"
 
 app = FastAPI(title="ReturnGuard API", version="0.1.0", lifespan=lifespan)
 
@@ -116,7 +120,7 @@ async def review_queue(limit: int = 50):
         cur = await c.execute(
             "SELECT case_id, order_id, tier, escalation_reason, composite_confidence, updated_at, "
             "updated_at + interval '24 hours' AS sla_due FROM return_case WHERE status = 'awaiting_review' "
-            "ORDER BY updated_at LIMIT %s", (limit,))
+            f"AND {NOT_EVAL} ORDER BY updated_at LIMIT %s", (limit,))
         return await cur.fetchall()
 
 
@@ -147,16 +151,80 @@ async def similar_cases(case_id: str, k: int = 5):
 async def accepted_claims(limit: int = 500):
     """Claims whose latest decision grants a refund (full or partial), newest first. Read-only."""
     async with db.conn() as c:
-        cur = await c.execute("""
+        cur = await c.execute(f"""
             SELECT c.case_id, c.order_id, c.customer_id, c.claim->>'reason' AS claim_reason, c.tier, c.status,
                    c.composite_confidence, d.resolution, d.refund_amount, d.decided_by, d.rationale, d.lines,
-                   d.created_at AS decided_at, c.resolved_at
+                   d.created_at AS decided_at, c.resolved_at,
+                   (SELECT jsonb_build_object('subject', o.payload->>'subject', 'body', o.payload->>'body',
+                                              'source', o.payload->>'source', 'status', o.status)
+                      FROM outbox o WHERE o.decision_id = d.decision_id AND o.effect_type = 'notify_customer'
+                     LIMIT 1) AS customer_message
               FROM return_case c
               JOIN LATERAL (SELECT * FROM decision d WHERE d.case_id = c.case_id
                              ORDER BY created_at DESC LIMIT 1) d ON true
-             WHERE d.resolution <> 'deny'
+             WHERE d.resolution <> 'deny' AND {NOT_EVAL.replace('case_id', 'c.case_id')}
              ORDER BY d.created_at DESC LIMIT %s""", (max(1, min(limit, 5000)),))
         return await cur.fetchall()
+
+
+@app.get("/review/messages", dependencies=[Depends(reviewer_auth)])
+async def customer_messages(limit: int = 500):
+    """Every customer outcome message queued, refunds and denials alike, newest first. Read-only."""
+    async with db.conn() as c:
+        cur = await c.execute(f"""
+            SELECT o.case_id, c.order_id, c.customer_id, d.resolution, d.refund_amount, d.decided_by,
+                   o.payload->>'subject' AS subject, o.payload->>'body' AS body,
+                   o.payload->>'source' AS source, o.status, o.attempts, o.last_error,
+                   o.created_at AS queued_at,
+                   CASE WHEN o.status = 'done' THEN o.updated_at END AS sent_at
+              FROM outbox o
+              JOIN decision d ON d.decision_id = o.decision_id
+              JOIN return_case c ON c.case_id = o.case_id
+             WHERE o.effect_type = 'notify_customer' AND {NOT_EVAL.replace('case_id', 'o.case_id')}
+             ORDER BY o.created_at DESC LIMIT %s""", (max(1, min(limit, 5000)),))
+        return await cur.fetchall()
+
+
+MAX_QUESTIONS_PER_CASE = 20
+
+
+@app.post("/review/cases/{case_id}/ask", dependencies=[Depends(reviewer_auth)])
+async def ask_about_case(case_id: str, q: ReviewerQuestion):
+    """Let a reviewer ask the AI about a case waiting for them ("why 50% and not 70%?").
+    Advisory only: the answer is shown and audited, never acted on. Same masked context as the case file."""
+    case = await db.get_case(case_id)
+    if not case:
+        raise HTTPException(404, "case not found")
+    if case["status"] != "awaiting_review" or not case.get("case_file"):
+        raise HTTPException(409, "questions are only for cases waiting for review")
+    async with db.conn() as c:
+        cur = await c.execute("SELECT detail FROM audit_log WHERE case_id = %s AND event = 'reviewer_question' "
+                              "ORDER BY seq", (case_id,))
+        earlier = [r["detail"] for r in await cur.fetchall()]
+        cur = await c.execute("SELECT evidence_id, source FROM evidence WHERE case_id = %s AND NOT missing",
+                              (case_id,))
+        evidence = await cur.fetchall()
+    if len(earlier) >= MAX_QUESTIONS_PER_CASE:
+        raise HTTPException(429, f"at most {MAX_QUESTIONS_PER_CASE} questions per case")
+    cf = case["case_file"]
+    ctx = {"case_file": {k: cf.get(k) for k in ("proposal", "policy", "risk", "confidence", "confidence_parts",
+                                                 "escalation_reasons", "intake_facts", "summary")},
+           "evidence": evidence,
+           "earlier_questions": [{"question": e["question"], "answer": e["answer"]} for e in earlier[-5:]],
+           "question": q.question}
+    try:
+        res = await get_router().run("reviewer_qa", ctx, ReviewerAnswer)  # the router masks PII
+    except LLMUnavailable as exc:
+        raise HTTPException(503, "The AI is unavailable right now. Try again shortly.") from exc
+    ans: ReviewerAnswer = res.obj
+    detail = {"reviewer": q.reviewer_id, "question": q.question, "answer": ans.answer,
+              "facts_used": ans.facts_used, "model": res.model, "prompt_version": res.prompt_version,
+              "cost_usd": res.cost_usd}
+    await db.audit(case_id, "reviewer_question", detail)
+    async with db.conn() as c:
+        await c.execute("UPDATE return_case SET cost_usd = cost_usd + %s WHERE case_id = %s",
+                        (res.cost_usd, case_id))
+    return detail
 
 
 @app.post("/review/cases/{case_id}/action", status_code=202, dependencies=[Depends(reviewer_auth)])
@@ -190,7 +258,7 @@ async def set_kill_switch(body: KillSwitch):
 @app.get("/metrics/summary", dependencies=[Depends(ops_auth)])
 async def metrics_summary():
     async with db.conn() as c:
-        cur = await c.execute("""
+        cur = await c.execute(f"""
             SELECT count(*) AS cases,
                    count(*) FILTER (WHERE status = 'resolved' AND decided_by LIKE 'system:%%') AS auto_resolved,
                    count(*) FILTER (WHERE status = 'awaiting_review') AS awaiting_review,
@@ -199,13 +267,13 @@ async def metrics_summary():
                    round(avg(cost_usd)::numeric, 5) AS avg_cost_usd,
                    percentile_cont(0.95) WITHIN GROUP (ORDER BY seconds_to_resolve)
                        FILTER (WHERE decided_by LIKE 'system:%%') AS p95_auto_seconds
-              FROM case_summary""")
+              FROM case_summary WHERE {NOT_EVAL}""")
         overall = await cur.fetchone()
-        cur = await c.execute("""
+        cur = await c.execute(f"""
             SELECT e.payload->>'segment' AS segment, count(*) AS decisions,
                    count(*) FILTER (WHERE d.resolution = 'deny') AS denials
               FROM case_summary d
               JOIN evidence e ON e.case_id = d.case_id AND e.source = 'history'
-             WHERE d.resolution IS NOT NULL GROUP BY 1 ORDER BY 1""")
+             WHERE d.resolution IS NOT NULL AND {NOT_EVAL.replace('case_id', 'd.case_id')} GROUP BY 1 ORDER BY 1""")
         by_segment = await cur.fetchall()
     return {"overall": overall, "denials_by_segment": by_segment}

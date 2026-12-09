@@ -1,7 +1,8 @@
 """Pure helpers: deterministic IDs and the ordered list of side effects for a decision.
 
-Effects run in a fixed order with the irreversible money step LAST:
+Effects run in a fixed order with the irreversible money step last among the system changes:
   1. set_disposition (WMS)   2. close_return (store)   3. refund or store_credit (payments/store)
+  4. notify_customer: the validated outcome message, sent only once everything above is done
 """
 
 from __future__ import annotations
@@ -26,7 +27,8 @@ def idempotency_key(case_id: str, decision_id_: str, effect_type: str, scope: st
 
 
 def build_effects(case_id: str, order_id: str, decision_id_: str, decision: Decision,
-                  received_lines: set[str]) -> list[dict]:
+                  received_lines: set[str], customer_message: dict | None = None,
+                  customer_id: str | None = None) -> list[dict]:
     rows: list[dict] = []
     for line in decision.lines:
         if line.return_line_id in received_lines and line.disposition.value != "none":
@@ -43,6 +45,10 @@ def build_effects(case_id: str, order_id: str, decision_id_: str, decision: Deci
         effect = "store_credit" if credit_only else "refund"
         rows.append(dict(step_no=3, effect_type=effect, scope="case",
                          payload={"case_id": case_id, "order_id": order_id, "amount": total}))
+    if customer_message:
+        rows.append(dict(step_no=4, effect_type="notify_customer", scope="case",
+                         payload={"case_id": case_id, "order_id": order_id, "customer_id": customer_id,
+                                  **customer_message}))
     for r in rows:
         r["idempotency_key"] = idempotency_key(case_id, decision_id_, r["effect_type"], r["scope"])
     return rows

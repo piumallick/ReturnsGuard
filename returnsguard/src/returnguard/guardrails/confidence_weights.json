@@ -1,0 +1,16 @@
+{
+  "weights": {
+    "evidence": 0.05,
+    "validation": 0.15,
+    "consistency": 0.65,
+    "self_rating": 0.15
+  },
+  "fitted_at": "2026-12-08T05:15:32+00:00",
+  "fitted_on": [
+    "scorecard_live.records.jsonl"
+  ],
+  "cases": 181,
+  "brier": 0.0697,
+  "brier_cross_validated": 0.0729,
+  "brier_default_weights": 0.0811
+}

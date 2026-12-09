@@ -13,9 +13,11 @@ from returnguard.models import Decision
 
 async def commit_decision(*, case_id: str, order_id: str, decision: Decision, decided_by: str,
                           policy_version: str, prompt_version: str | None, model_version: str | None,
-                          received_lines: set[str]) -> str:
+                          received_lines: set[str], customer_message: dict | None = None,
+                          customer_id: str | None = None) -> str:
+    """customer_message: the validated outcome message ({subject, body, source}); queued as the last effect."""
     did = decision_id(case_id, decided_by, decision)
-    effects = build_effects(case_id, order_id, did, decision, received_lines)
+    effects = build_effects(case_id, order_id, did, decision, received_lines, customer_message, customer_id)
     shadow = get_settings().shadow_mode
     codes = sorted({ln.denial_reason_code for ln in decision.lines if ln.denial_reason_code})
     async with conn() as c, c.transaction():

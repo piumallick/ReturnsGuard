@@ -53,7 +53,7 @@ class Settings:
     fault_profile: str = field(default_factory=lambda: _env("FAULT_PROFILE", "none"))
 
     lock_lease_days: int = 16                      # park timeout (14 d) + margin
-    self_consistency_samples: int = 2
+    self_consistency_samples: int = 3
     max_validation_retries: int = 2
 
 

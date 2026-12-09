@@ -154,9 +154,34 @@ class Decision(BaseModel):
         return "full_refund"
 
 
+class MessageLine(BaseModel):
+    return_line_id: str
+    resolution: Resolution
+    refund_amount: float = Field(ge=0)
+
+
+class CustomerMessage(BaseModel):
+    """The message telling the customer the outcome. Checked by validate_customer_message before it is
+    queued, so it can never state more than was decided."""
+    subject: str = Field(max_length=120)
+    body: str = Field(max_length=1200)
+    stated_total: float = Field(ge=0)          # the refund total the message tells the customer
+    stated_lines: list[MessageLine]            # what the message says happened to each line
+
+
+class VoteLine(BaseModel):
+    return_line_id: str
+    resolution: Resolution
+    refund_amount: float = Field(ge=0)
+
+
 class ResampleVote(BaseModel):
-    """Small-model self-consistency re-sample: resolution per line only."""
-    votes: dict[str, Resolution]
+    """Independent second opinion for the consistency check: resolution and amount per line."""
+    lines: list[VoteLine]
+
+    def as_vote(self) -> dict[str, dict]:
+        return {ln.return_line_id: {"resolution": ln.resolution.value, "refund_amount": ln.refund_amount}
+                for ln in self.lines}
 
 
 class ValidationResult(BaseModel):
@@ -170,3 +195,14 @@ class ReviewAction(BaseModel):
     action: str = Field(pattern=r"^(approve|edit|reject)$")
     edited_decision: Optional[Decision] = None
     note: str = Field(default="", max_length=1000)
+
+
+class ReviewerQuestion(BaseModel):
+    """A reviewer's question to the AI about a case in the queue. Advisory only: answering changes nothing."""
+    reviewer_id: str = Field(min_length=1, max_length=64)
+    question: str = Field(min_length=3, max_length=500)
+
+
+class ReviewerAnswer(BaseModel):
+    answer: str = Field(max_length=1500)
+    facts_used: list[str] = Field(default_factory=list)   # line IDs, evidence IDs or case-file fields relied on

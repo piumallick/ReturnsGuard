@@ -6,7 +6,10 @@ on a retry (max 2), and shown to reviewers when an edit is rejected.
 
 from __future__ import annotations
 
-from returnguard.models import Decision, PolicyResult, ValidationResult
+import re
+
+from returnguard.guardrails.pii import mask
+from returnguard.models import CustomerMessage, Decision, PolicyResult, ValidationResult
 
 EPS = 0.005
 
@@ -93,5 +96,86 @@ def validate(decision: Decision, policy: PolicyResult, evidence: dict[str, dict]
     if decision.total_refund > policy.order_refundable_balance + EPS:
         errors.append(f"total refund ${decision.total_refund:.2f} exceeds the order's refundable balance "
                       f"${policy.order_refundable_balance:.2f} (R-01).")
+
+    return ValidationResult(ok=not errors, errors=errors)
+
+
+# ---------------------------------------------------------------- customer message (CM rules)
+# The outcome message must state exactly what was decided and promise nothing more.
+
+_AMOUNT = re.compile(r"\$\s?(\d[\d,]*(?:\.\d{1,2})?)")
+_PROMISES = re.compile(
+    r"\b(compensation|voucher|coupon|discount|gift ?card|bonus|goodwill|free (?:shipping|replacement|return label)|"
+    r"replacement|exchange|guarantee[ds]?|expedite[ds]?|priority|exception)\b"
+    r"|\bwithin \d+\s*(?:business |working )?(?:hours?|days?|weeks?)\b", re.IGNORECASE)
+_INTERNAL = re.compile(
+    r"\b(fraud\w*|abus\w*|suspici\w*|suspect\w*|risk|algorithm|model|confidence|tier|validator|"
+    r"policy engine|escalat\w*|self[- ]rating)\b", re.IGNORECASE)
+_AI = re.compile(r"\bAI\b|artificial intelligence|automated system", re.IGNORECASE)
+_ZERO_REFUND_CLAIM = re.compile(
+    r"\b(?:has|have|had)\s+been\s+(?:refunded|credited|issued|processed)\b|\b(?:is|are|will be)\s+being\s+"
+    r"(?:refunded|credited)\b|\breturned to your (?:original )?payment", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"\[(?:EMAIL|PHONE|NAME|CARD|ADDRESS)[^\]]*\]|[{}<>]")
+
+
+def validate_customer_message(msg: CustomerMessage, decision: Decision, *, method: str) -> ValidationResult:
+    """CM-01..CM-08. Errors are instructions that can be fed back to the drafting model."""
+    errors: list[str] = []
+    text = f"{msg.subject}\n{msg.body}"
+    decided = {ln.return_line_id: ln for ln in decision.lines}
+    total = decision.total_refund
+
+    # CM-01 every line stated, exactly as decided
+    stated = {ln.return_line_id: ln for ln in msg.stated_lines}
+    for rid, ln in decided.items():
+        s = stated.get(rid)
+        if s is None:
+            errors.append(f"{rid}: the message must state the outcome of this line.")
+        elif s.resolution != ln.resolution or abs(s.refund_amount - ln.refund_amount) > EPS:
+            errors.append(f"{rid}: decided {ln.resolution.value} of ${ln.refund_amount:.2f}; the message says "
+                          f"{s.resolution.value} of ${s.refund_amount:.2f}. State exactly what was decided (CM-01).")
+    for rid in set(stated) - set(decided):
+        errors.append(f"{rid}: not a line in this decision; do not mention it (CM-01).")
+
+    # CM-02 total
+    if abs(msg.stated_total - total) > EPS:
+        errors.append(f"the total refund is ${total:.2f}, not ${msg.stated_total:.2f} (CM-02).")
+
+    # CM-03 every amount in the text is a decided amount; nothing above the total
+    allowed = {round(ln.refund_amount, 2) for ln in decision.lines if ln.refund_amount > EPS} | {round(total, 2)}
+    for raw in _AMOUNT.findall(text):
+        v = float(raw.replace(",", ""))
+        if not any(abs(v - a) <= EPS for a in allowed):
+            errors.append(f"the message mentions ${v:.2f}, which is not a decided amount; use only "
+                          f"{', '.join(f'${a:.2f}' for a in sorted(allowed))} (CM-03).")
+
+    # CM-04 no refund language when nothing is refunded
+    if total <= EPS and _ZERO_REFUND_CLAIM.search(text):
+        errors.append("nothing was refunded; do not say that money has been or is being returned (CM-04).")
+
+    # CM-05 the payment route matches the decision
+    lower = text.lower()
+    if method == "store_credit" and re.search(r"original payment|your card|bank account", lower):
+        errors.append("this is store credit, not a refund to the original payment method (CM-05).")
+    if method == "refund" and "store credit" in lower and not any(ln.resolution.value == "store_credit"
+                                                                 for ln in decision.lines):
+        errors.append("this is a refund to the original payment method, not store credit (CM-05).")
+
+    # CM-06 no promises beyond the decision (extras, exceptions, deadlines)
+    for m in sorted({m.group(0).lower() for m in _PROMISES.finditer(text)}):
+        errors.append(f"remove '{m}': the message may not promise anything beyond the decision (CM-06).")
+
+    # CM-07 no internal process, suspicion or AI talk
+    for m in sorted({m.group(0).lower() for m in _INTERNAL.finditer(text)} |
+                    {m.group(0).lower() for m in _AI.finditer(text)}):
+        errors.append(f"remove '{m}': do not mention internal checks, suspicion or automation (CM-07).")
+
+    # CM-08 no personal data or leftover placeholders
+    if mask(text) != text:
+        errors.append("remove personal contact details from the message (CM-08).")
+    if _PLACEHOLDER.search(text):
+        errors.append("remove placeholders and markup such as [EMAIL], {...} or <...> (CM-08).")
+    if not msg.subject.strip() or not msg.body.strip():
+        errors.append("the message needs a subject and a body (CM-08).")
 
     return ValidationResult(ok=not errors, errors=errors)

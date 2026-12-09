@@ -6,7 +6,9 @@ Loop:
   2. before a refund, re-read the refundable balance (R-09); never refund past it
   3. call the external API with the row's Idempotency-Key
   4. success -> done; retryable error -> back off; permanent error -> saga compensation
-  5. when a decision's steps are all done -> case resolved, notify, release the order lock
+  5. when a decision's steps are all done -> case resolved, release the order lock
+The customer message (notify_customer) is the last step, so it is sent only after the refund
+succeeded. If it fails permanently the refund is NOT undone: the failure is logged for follow-up.
 A reaper returns rows stuck 'in_flight' after a crash to 'pending'; the idempotency key makes
 the repeat call harmless.
 """
@@ -49,13 +51,6 @@ UPDATE outbox SET status = 'in_flight', attempts = attempts + 1, updated_at = no
 RETURNING outbox.*
 """
 
-NOTICE = {
-    "outside_return_window": "The return was requested after the return window closed.",
-    "final_sale": "The item was sold as final sale and is not damaged or incorrect.",
-    "item_not_returned": "The item did not reach our warehouse within 14 days.",
-}
-
-
 def _permanent(exc: Exception) -> bool:
     return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (400, 403, 404, 409, 422)
 
@@ -71,6 +66,8 @@ async def process_row(client: WriteClient, row: dict) -> None:
             await client.apply(row["effect_type"], row["payload"], key)
         except Exception as exc:  # noqa: BLE001
             await on_failure(row, exc)
+            if row["effect_type"] == "notify_customer":
+                await maybe_finalize(row["decision_id"], case_id)
             return
     async with db.conn() as c, c.transaction():
         new_status = "compensated" if row["step_no"] > 10 else "done"
@@ -78,6 +75,9 @@ async def process_row(client: WriteClient, row: dict) -> None:
                         (new_status, key))
         await db.audit(case_id, "effect_applied", {"effect": row["effect_type"], "key": key,
                                                    "amount": row["payload"].get("amount")}, c)
+        if row["effect_type"] == "notify_customer":
+            await db.audit(case_id, "customer_notified", {"subject": row["payload"].get("subject"),
+                                                          "source": row["payload"].get("source")}, c)
     await maybe_finalize(row["decision_id"], case_id)
 
 
@@ -85,7 +85,12 @@ async def on_failure(row: dict, exc: Exception) -> None:
     err = f"{type(exc).__name__}: {exc}"[:500]
     permanent = isinstance(exc, ValueError) or _permanent(exc) or row["attempts"] >= MAX_ATTEMPTS
     async with db.conn() as c, c.transaction():
-        if permanent and row["step_no"] < 10:
+        if permanent and row["effect_type"] == "notify_customer":
+            # The money and system changes already succeeded; never roll them back over a message.
+            await c.execute("UPDATE outbox SET status = 'failed', last_error = %s, updated_at = now() "
+                            "WHERE idempotency_key = %s", (err, row["idempotency_key"]))
+            await db.audit(row["case_id"], "customer_notification_failed", {"error": err}, c)
+        elif permanent and row["step_no"] < 10:
             await compensate(c, row["case_id"], row["decision_id"], row["idempotency_key"], err)
         elif permanent:
             await c.execute("UPDATE outbox SET status = 'failed', last_error = %s WHERE idempotency_key = %s",
@@ -101,9 +106,12 @@ async def on_failure(row: dict, exc: Exception) -> None:
 
 async def maybe_finalize(decision_id: str, case_id: str) -> None:
     async with db.conn() as c:
-        cur = await c.execute("SELECT status, step_no FROM outbox WHERE decision_id = %s", (decision_id,))
+        cur = await c.execute("SELECT status, step_no, effect_type FROM outbox WHERE decision_id = %s",
+                              (decision_id,))
         rows = await cur.fetchall()
-        if not rows or any(r["status"] not in FINISHED for r in rows) or any(r["status"] == "failed" for r in rows):
+        # A failed customer message does not block resolution: the refund itself went through.
+        if not rows or any(r["status"] not in FINISHED for r in rows) or any(
+                r["status"] == "failed" and r["effect_type"] != "notify_customer" for r in rows):
             return
         if any(r["step_no"] > 10 for r in rows):
             return  # compensated; the case is with a human
@@ -116,10 +124,8 @@ async def maybe_finalize(decision_id: str, case_id: str) -> None:
         dec = await cur.fetchone()
         await c.execute("UPDATE return_case SET status = 'resolved', resolved_at = now(), updated_at = now() "
                         "WHERE case_id = %s", (case_id,))
-    codes = [x for x in (dec["denial_reason_code"] or "").split(",") if x]
-    await db.audit(case_id, "customer_notified", {
-        "resolution": dec["resolution"], "refund": float(dec["refund_amount"]),
-        "reasons": [NOTICE.get(cd, "A returns specialist reviewed your claim.") for cd in codes]})
+    await db.audit(case_id, "case_resolved", {"resolution": dec["resolution"], "refund": float(dec["refund_amount"]),
+                                              "denial_codes": [x for x in (dec["denial_reason_code"] or "").split(",") if x]})
     await lock.release(case["order_id"], case_id)
 
 

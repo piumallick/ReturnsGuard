@@ -99,6 +99,7 @@ class WriteClient(_Base):
             "reopen_return": ("store", "/store/returns/reopen"),
             "store_credit": ("store", "/store/credits"),
             "refund": ("payments", "/payments/refunds"),
+            "notify_customer": ("store", "/store/notifications"),
         }
         dep, path = routes[effect_type]
         return await self._call(dep, "POST", path, json=payload, headers={"Idempotency-Key": idempotency_key})

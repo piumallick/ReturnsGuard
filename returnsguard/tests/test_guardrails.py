@@ -72,7 +72,8 @@ def test_gate_blocks_subjective_denial_and_low_confidence(rules):
                                 validation_failed=False, kill_switch=False, budget_exceeded=False, rules=rules) == []
 
 
-def test_confidence_composite():
+def test_confidence_composite(monkeypatch):
+    monkeypatch.setattr(confidence, "load_weights", lambda: dict(confidence.DEFAULT_WEIGHTS))
     score, parts = confidence.composite(evidence_score=1.0, validation_attempts=0, consistency_score=1.0,
                                         self_rating=1.0)
     assert score == 1.0

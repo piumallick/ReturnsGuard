@@ -75,6 +75,7 @@ class Store:
         self.credits = defaultdict(list)
         self.closed: dict[str, dict] = {}
         self.dispositions: dict[str, str] = {}
+        self.notifications: dict[str, list[dict]] = defaultdict(list)
 
 
 S = Store()
@@ -162,6 +163,25 @@ def store_credit(body: dict, idempotency_key: str | None = Header(default=None))
     res = {"credit_issued": True, "amount": body["amount"]}
     S.idem[idempotency_key] = res
     return res
+
+
+@app.post("/store/notifications")
+def send_notification(body: dict, idempotency_key: str | None = Header(default=None)):
+    """Stands in for the store's customer email/SMS service."""
+    if (hit := _idem(idempotency_key)) is not None:
+        return hit
+    if not body.get("subject") or not body.get("body"):
+        raise HTTPException(422, "subject and body are required")
+    S.notifications[body["case_id"]].append({"customer_id": body.get("customer_id"), "subject": body["subject"],
+                                             "body": body["body"], "sent_at": _now()})
+    res = {"sent": True, "case_id": body["case_id"]}
+    S.idem[idempotency_key] = res
+    return res
+
+
+@app.get("/store/notifications/{case_id}")
+def list_notifications(case_id: str):
+    return S.notifications.get(case_id, [])
 
 
 # ---------------------------------------------------------------- payments (Stripe-style)

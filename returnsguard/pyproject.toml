@@ -31,7 +31,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-returnguard = ["llm/prompts/*.md", "policy/*.yaml"]
+returnguard = ["llm/prompts/*.md", "policy/*.yaml", "guardrails/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "."]

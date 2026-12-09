@@ -93,6 +93,11 @@ class FakeProvider:
                 "manipulation_detected": bool(injection.detect(note)), "sanitized_summary": clean[:300]}
 
     @staticmethod
+    def _customer_message(ctx: dict) -> dict:
+        from returnguard.customer_message import template_from_context  # avoid an import cycle
+        return template_from_context(ctx).model_dump(mode="json")
+
+    @staticmethod
     def _injection(ctx: dict) -> dict:
         hits = injection.detect(ctx.get("customer_note", ""))
         return {"is_manipulation": bool(hits), "reason": "instruction-like text" if hits else ""}
@@ -143,7 +148,16 @@ class FakeProvider:
                 "self_rating": 0.65 if conflict else 0.9}
 
     def _resample(self, ctx: dict) -> dict:
-        return {"votes": {ln["return_line_id"]: self._decide_line(ln)["resolution"] for ln in ctx["lines"]}}
+        return {"lines": [{k: d[k] for k in ("return_line_id", "resolution", "refund_amount")}
+                          for d in map(self._decide_line, ctx["lines"])]}
+
+    _resample_alt = _resample
+
+    @staticmethod
+    def _reviewer_qa(ctx: dict) -> dict:
+        lines = (ctx.get("proposal") or {}).get("lines", [])
+        why = "; ".join(f"{ln['return_line_id']}: {ln.get('rationale', '')}" for ln in lines) or "no proposal"
+        return {"answer": f"The proposal's own reasons: {why}", "facts_used": [ln["return_line_id"] for ln in lines]}
 
     @staticmethod
     def _case_file(ctx: dict) -> dict:

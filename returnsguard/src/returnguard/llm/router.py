@@ -1,7 +1,7 @@
 """Model routing (A11): task -> model class, primary -> backup failover, cost accounting.
 
-- small model (GPT-6 Luna):   intake, injection, resample
-- frontier model (GPT-6 Luna by default, FRONTIER_MODEL_PRIMARY): reasoner, case_file
+- small model (GPT-6 Luna):   intake, injection, resample, resample_alt, customer_message
+- frontier model (GPT-6 Luna by default, FRONTIER_MODEL_PRIMARY): reasoner, case_file, reviewer_qa
 - backup provider (Claude):   same schemas, used on timeout / 5xx / invalid output
 - both down:                  LLMUnavailable -> the graph degrades to human-only
 """
@@ -23,10 +23,12 @@ from returnguard.llm import cost as costs
 from returnguard.llm.providers import AnthropicProvider, FakeProvider, OpenAIProvider, Provider, schema_for
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
-TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "reasoner": "frontier",
-              "case_file": "frontier"}
-PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v1",
-                  "reasoner": "reasoner_v1", "case_file": "case_file_v1"}
+TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "resample_alt": "small",
+              "reasoner": "frontier", "case_file": "frontier", "customer_message": "small",
+              "reviewer_qa": "frontier"}
+PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v2",
+                  "resample_alt": "resample_alt_v1", "reasoner": "reasoner_v1", "case_file": "case_file_v1",
+                  "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1"}
 
 
 class LLMUnavailable(Exception):

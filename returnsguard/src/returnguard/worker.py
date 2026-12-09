@@ -15,7 +15,7 @@ from arq.connections import RedisSettings
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 
-from returnguard import db
+from returnguard import customer_message, db
 from returnguard.config import get_settings
 from returnguard.execution.outbox import commit_decision
 from returnguard.graph.build import build_graph
@@ -73,7 +73,7 @@ async def process_case(ctx, case_id: str):
     claim = ClaimIn.model_validate(case["claim"]).model_dump(mode="json")
     with span("case.process", case_id=case_id):
         state = await ctx["graph"].ainvoke({"case_id": case_id, "claim": claim}, _config(case_id))
-    if state.get("status") == "requeued":
+    if state.get("status") == "requeued" and not state.get("lock_acquired"):
         await db.set_case(case_id, status="received")
         raise Retry(defer=REQUEUE_DELAY_S)  # order locked by another case: try again later
 
@@ -107,7 +107,11 @@ async def _apply_post_execution_review(case_id: str, values: dict, payload: dict
         return
     await commit_decision(case_id=case_id, order_id=values["claim"]["order_id"], decision=action.edited_decision,
                           decided_by=f"human:{action.reviewer_id}", policy_version=load_policy()["policy_version"],
-                          prompt_version=None, model_version=None, received_lines=set(values.get("inspections", {})))
+                          prompt_version=None, model_version=None, received_lines=set(values.get("inspections", {})),
+                          customer_message={**customer_message.template(case_id, action.edited_decision,
+                                                                        customer_message.item_labels(values))
+                                            .model_dump(mode="json"), "source": "template"},
+                          customer_id=values["claim"].get("customer_id"))
 
 
 class WorkerSettings:

@@ -56,8 +56,8 @@ h1,h2,h3{letter-spacing:-.01em}
 e = html.escape
 
 
-def api(method: str, path: str, key: str = REVIEWER_KEY, **kw):
-    r = httpx.request(method, f"{API}{path}", headers={"X-API-Key": key}, timeout=10, **kw)
+def api(method: str, path: str, key: str = REVIEWER_KEY, timeout: float = 10, **kw):
+    r = httpx.request(method, f"{API}{path}", headers={"X-API-Key": key}, timeout=timeout, **kw)
     r.raise_for_status()
     return r.json()
 
@@ -120,13 +120,32 @@ def meter(value: float, good: bool = True) -> str:
     return f'<div class="rg-meter"><i style="width:{v * 100:.0f}%;background:{color}"></i></div>'
 
 
+MSG_STATUS = {"done": ("sent", "ok"), "pending": ("waiting for the refund to finish", "warn"),
+              "in_flight": ("sending", "warn"), "failed": ("failed to send", "bad"),
+              "cancelled": ("not sent", "neutral")}
+
+
+def msg_source(source: str | None) -> str:
+    return "drafted by AI, checked against the decision" if source == "ai" else "standard template"
+
+
+def show_message(msg: dict) -> None:
+    """Status and source badges, then the subject and body exactly as sent."""
+    sent = MSG_STATUS.get(msg.get("status"), (msg.get("status") or "unknown", "neutral"))
+    st.markdown(f"<span class='rg-badge {sent[1]}'>{e(sent[0])}</span>"
+                f"<span class='rg-badge neutral'>{e(msg_source(msg.get('source')))}</span>", unsafe_allow_html=True)
+    with st.container(border=True):
+        st.markdown(f"**{e(msg.get('subject') or '')}**")
+        st.text(msg.get("body") or "")
+
+
 # ------------------------------------------------------------------ sidebar
 with st.sidebar:
     st.markdown("## 📦 ReturnGuard")
     st.caption("Return claims the AI couldn't settle alone come here for a person to decide.")
     reviewer = st.text_input("Your reviewer ID", value=st.session_state.get("reviewer", "reviewer-1"))
     st.session_state["reviewer"] = reviewer
-    page = st.radio("Page", ["Review queue", "Accepted claims", "Operations"], label_visibility="collapsed")
+    page = st.radio("Page", ["Review queue", "Accepted claims", "Customer messages", "Operations"], label_visibility="collapsed")
     with st.expander("How tiers work"):
         st.markdown("- **Tier 1**: up to $75 and risk ≤ 0.2. Settled automatically.\n"
                     "- **Tier 2**: up to $250 and risk ≤ 0.7. Automatic only if the AI is at least 75% confident.\n"
@@ -229,6 +248,70 @@ if page == "Accepted claims":
 <div style="margin-top:6px">{e(ln.get('rationale') or '')}</div></div>""", unsafe_allow_html=True)
     if r.get("rationale"):
         st.caption("Overall: " + r["rationale"])
+    msg = r.get("customer_message")
+    st.markdown("#### Message to the customer")
+    if not msg:
+        st.caption("No message was queued for this decision (decided before customer messages were added).")
+    else:
+        show_message(msg)
+    st.stop()
+
+# ------------------------------------------------------------------ customer messages
+if page == "Customer messages":
+    st.title("Customer messages")
+    st.caption("Every outcome message sent to a customer, for refunds and denials alike, newest first. "
+               "Each one was checked against the decision before it was queued, so it can't promise more "
+               "than was decided. Read-only.")
+    rows = api("GET", "/review/messages")
+    if not rows:
+        st.info("No customer messages yet. One is queued with every decision.")
+        st.stop()
+
+    OUTCOMES = {"refunded": ("full_refund", "partial_refund"), "denied": ("deny",)}
+    f1, f2, f3, f4 = st.columns([2, 2, 2, 3])
+    kinds = f1.multiselect("Outcome", ["refunded", "denied"], default=["refunded", "denied"],
+                           format_func=str.capitalize)
+    statuses = f2.multiselect("Status", list(MSG_STATUS), default=list(MSG_STATUS),
+                              format_func=lambda s: MSG_STATUS[s][0])
+    sources = f3.multiselect("Written by", ["ai", "template"], default=["ai", "template"],
+                             format_func=lambda s: "AI (checked)" if s == "ai" else "Template")
+    search = f4.text_input("Search", placeholder="Case, order, customer or text", key="msg_search").strip().upper()
+    allowed = {res for k in kinds for res in OUTCOMES[k]}
+    shown = [r for r in rows if r["resolution"] in allowed and r["status"] in statuses
+             and (r["source"] if r["source"] == "ai" else "template") in sources
+             and (not search or search in " ".join(str(r.get(k) or "") for k in
+                                                     ("case_id", "order_id", "customer_id", "subject", "body")).upper())]
+    if not shown:
+        st.info("No messages match these filters.")
+        st.stop()
+
+    n = len(shown)
+    m = st.columns(4)
+    m[0].metric("Messages", n)
+    m[1].metric("Sent", sum(r["status"] == "done" for r in shown))
+    m[2].metric("Drafted by the AI", f"{sum(r['source'] == 'ai' for r in shown) / n:.0%}")
+    m[3].metric("Failed to send", sum(r["status"] == "failed" for r in shown))
+
+    table = [{"Case": r["case_id"], "Outcome": RESOLUTION.get(r["resolution"], (r["resolution"],))[0],
+              "Amount": float(r["refund_amount"] or 0), "Subject": r["subject"] or "",
+              "Status": MSG_STATUS.get(r["status"], (r["status"],))[0],
+              "Written by": "AI (checked)" if r["source"] == "ai" else "Template",
+              "Queued": str(r["queued_at"])[:16].replace("T", " "), "Customer": r["customer_id"]} for r in shown]
+    pick = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                        key="msg_table", column_config={"Amount": st.column_config.NumberColumn(format="$%.2f")})
+    sel = pick.selection.rows if pick and pick.selection else []
+    if not sel:
+        st.caption("Select a row to read the full message.")
+        st.stop()
+    r = shown[sel[0]]
+    st.subheader(f"{r['case_id']} · {RESOLUTION.get(r['resolution'], (r['resolution'],))[0]} · "
+                 f"{money(r['refund_amount'])}")
+    st.caption(f"Order {r['order_id']} · customer {r['customer_id']} · queued "
+               f"{str(r['queued_at'])[:16].replace('T', ' ')}"
+               + (f" · sent {str(r['sent_at'])[:16].replace('T', ' ')}" if r.get("sent_at") else ""))
+    show_message(r)
+    if r["status"] == "failed" and r.get("last_error"):
+        st.error(f"Sending failed after {r['attempts']} attempt(s): {r['last_error']}")
     st.stop()
 
 # ------------------------------------------------------------------ review queue
@@ -301,6 +384,29 @@ with left:
 
     st.subheader("AI case summary")
     st.write(cf.get("summary") or "—")
+
+    st.subheader("Ask the AI about this case")
+    st.caption("For example: \"Why 50% and not 70%?\" or \"What does the inspection say about the box?\" "
+               "The AI only explains, using the same masked case file. It can't change anything; you decide.")
+    for qa in [a["detail"] for a in data["audit"] if a["event"] == "reviewer_question"]:
+        with st.chat_message("user"):
+            st.markdown(f"**{e(qa.get('reviewer', ''))}:** {e(qa.get('question', ''))}")
+        with st.chat_message("assistant"):
+            st.markdown(e(qa.get("answer", "")))
+            if qa.get("facts_used"):
+                st.caption("Based on: " + ", ".join(qa["facts_used"]))
+    with st.form(f"ask-{case_id}", clear_on_submit=True):
+        question = st.text_input("Your question", max_chars=500, placeholder="Why this amount?")
+        if st.form_submit_button("Ask") and question.strip():
+            try:
+                with st.spinner("Asking the AI..."):
+                    api("POST", f"/review/cases/{case_id}/ask",
+                        json={"reviewer_id": reviewer, "question": question.strip()}, timeout=60)
+                st.rerun()
+            except httpx.HTTPStatusError as exc:
+                st.error(exc.response.json().get("detail", str(exc)))
+            except httpx.HTTPError as exc:
+                st.error(f"Couldn't reach the AI: {exc}")
 
 with right:
     conf = cf.get("confidence")

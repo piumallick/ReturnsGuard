@@ -15,7 +15,7 @@ storefront ──POST /claims──▶ API ──enqueue──▶ Redis ──�
                        Postgres: cases · evidence · decisions · outbox · audit · locks
                                                           │ validated outbox rows only
                                                           ▼
-                       outbox relay (write keys) ──▶ WMS disposition → close return → refund (last)
+                       outbox relay (write keys) ──▶ WMS disposition → close return → refund → customer message
 ```
 
 ## Quick start
@@ -47,7 +47,7 @@ python scripts/build_data_map.py
 
 ## How a case flows
 
-This matches the "ReturnGuard — Case Flow" whiteboard.
+The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%94%20Case%20Flow.png); the full design is in [`docs/ReturnsGuard Agent — Solution Architecture.docx`](docs/ReturnsGuard%20Agent%20%E2%80%94%20Solution%20Architecture.docx).
 
 | Stage | Node | Kind | What happens |
 |---|---|---|---|
@@ -60,10 +60,10 @@ This matches the "ReturnGuard — Case Flow" whiteboard.
 | | `tier_router` | Code | Tier 1 / 2 / 3 per BRD §9.1 |
 | | `propose_deterministic` / `reasoner` | Code / frontier model | Typed `Decision` per line with cited evidence |
 | | `validator` | Code | R-01 to R-09 plus EV-01; feeds errors back for up to 2 retries |
-| | `confidence_gate` | Code + small model | Composite score with self-consistency re-samples; hard rules override the score |
-| Act | `prepare_case_file`, `hitl_review` | Frontier model + human | Approve, edit (re-validated) or reject; 24 h SLA |
-| | `executor` | Code | Decision, outbox rows and audit event in one transaction |
-| | relay | Code | Re-checks the balance, uses idempotency keys, runs the saga, notifies, releases the lock |
+| | `confidence_gate` | Code + small model | Composite score with fitted weights; Tier 2 gets 3 independent votes from two differently worded prompts, compared by refund amount, not label; hard rules override the score |
+| Act | `prepare_case_file`, `hitl_review` | Frontier model + human | Approve, edit (re-validated) or reject; 24 h SLA. The reviewer can ask the AI about the case ("why 50% and not 70%?"); answers use the same masked case file, are audited and never acted on |
+| | `executor` | Small model + validator | Drafts the customer's outcome message and checks it against the decision (CM rules: exact amounts, no promises, no internal terms); falls back to a template after 2 failed drafts. Then decision, outbox rows (message last) and audit event in one transaction |
+| | relay | Code | Re-checks the balance, uses idempotency keys, runs the saga, sends the customer message only after the refund succeeds, releases the lock |
 
 ## Where each BRD requirement lives
 
@@ -79,6 +79,8 @@ This matches the "ReturnGuard — Case Flow" whiteboard.
 | A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
 | Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |
 | Reviewer aid: similar past cases | `precedents.py`, `llm/embeddings.py`, `case_profile` table (pgvector) |
+| Reviewer aid: ask the AI | `POST /review/cases/{id}/ask`, `llm/prompts/reviewer_qa_v1.md` (max 20 questions per case, cost added to the case) |
+| FR-12 confidence weights | `guardrails/confidence.py`, `guardrails/confidence_weights.json` (fitted by `evals/calibrate.py`) |
 
 ## Similar past cases (reviewer aid)
 
@@ -99,7 +101,10 @@ python -m evals.offline                 # deterministic core vs 400 golden cases
 python -m evals.offline --rules-only    # baseline B1
 make eval                               # full stack, O1–O8 scorecard; blocks on any unsafe action
 make eval-chaos                         # outage simulation (O6)
+python -m evals.calibrate evals/scorecard.records.jsonl --write   # refit the confidence weights
 ```
+
+**Before a full-stack run, restart the mocks** (`scripts/run_local.sh stop` then `start`, or restart the `mocks` container). The mocks keep refunds in memory and strip the run prefix, so a second run on the same mocks sees the first run's refunds as already paid. At the end of each run, `evals/run.py` closes its own parked and in-review cases and releases their order locks (`--keep-cases` keeps them). Cases that timed out can be picked up later with `--rescore`.
 
 Ablations use the environment switches `EVAL_NO_VALIDATOR`, `EVAL_NO_FAST_PATH`, `EVAL_NO_SELF_CONSISTENCY` and `EVAL_RULES_ONLY`.
 
@@ -110,7 +115,21 @@ Offline results at this commit:
 | Fake reasoner | 71.5% | 99.5% | 0 | 100% | 0 |
 | B1 rules-only | 58.2% | 78.2% | 0 | 100% | 0 |
 
-**Read these carefully.** The fake reasoner shares logic with the reference labels, so its accuracy is circular. It proves the plumbing, not model quality. The useful result is that the rules-only baseline makes wrong proposals 22% of the time, yet the guardrails still allow zero unsafe actions. Real model numbers come from `make eval` with `LLM_MODE=live`, after hand-reviewing about 50 labels (see `data/DATA_README.md`).
+**Read these carefully.** The fake reasoner shares logic with the reference labels, so its accuracy is circular. It proves the plumbing, not model quality. The useful result is that the rules-only baseline makes wrong proposals 22% of the time, yet the guardrails still allow zero unsafe actions.
+
+### Live results (gpt-6-luna, 400 golden cases, December 2026)
+
+| | Auto-resolve | Accuracy | Unsafe auto-refunds | Escalation recall | p95 latency | Cost per case |
+|---|---|---|---|---|---|---|
+| Baseline: 2 label-only votes, hand-set weights | 62.0% | 89.9% | **5** | 100% | 13.2 s | $0.00058 |
+| 3 amount-aware votes, hand-set weights | 64.1% | 90.4% | **3** | 100% | 16.8 s | $0.00066 |
+| ... plus fitted weights (replayed on the same run) | 62.0% | 90.4% | **0** | 100% | 16.8 s | $0.00066 |
+
+All the unsafe auto-refunds were Tier 2 partial refunds where the AI paid too much (for example $180 against an expected $94.32). The old check counted any two "partial refund" votes as agreement, so consistency was 1.0 in every one. Comparing amounts flagged them (consistency 0.47 to 0.67), but the hand-set weights gave consistency too little say to stop them. The last row reuses the second run's confidence parts with the fitted weights; it was not a separate run.
+
+**Fitted weights** (`evals/calibration.md`, 181 Tier 2 cases): evidence 0.05, validation 0.15, consistency 0.65, self-rating 0.15. Brier score 0.081 → 0.070 (0.073 cross-validated). With them, 100% of cases scoring 0.75 or more were correct, on held-out folds too, against 93% before. Below 0.75, only about half were correct (20 of 42), so those rightly go to a person. Self-rating was more useful than expected (correlation +0.44), so it keeps a small weight; evidence completeness barely varies, so it gets little.
+
+**Caveats.** The weights were fitted and replayed on one run of 181 cases, and the labels come from reference rules that were not hand-reviewed (see `data/DATA_README.md`). Partial-refund amounts follow a convention ("half after the restocking fee") that is in the labels but not in the policy file or the prompts, which explains most wrong proposals. Refit after any prompt, model or policy change.
 
 ## Design decisions beyond the BRD
 
@@ -140,8 +159,10 @@ src/returnguard/
   review_ui/app.py       Streamlit reviewer and ops UI
   worker.py, scheduler.py
 db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings
-evals/                   metrics, offline harness, online harness
+evals/                   metrics, offline harness, online harness, confidence calibration
 scripts/                 dataset generator, claim builders, webhook replay, data map builder
 docs/data-map.html       animated data map: trace any claim through the tables
+docs/*Case Flow.png      case flow diagram
+docs/*Architecture.docx  solution architecture
 data/                    synthetic dataset (truth/ is for evals only; never load it into the agent)
 ```
