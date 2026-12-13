@@ -109,6 +109,9 @@ class LineContext(BaseModel):
     max_refundable: float
     # Policy v2+: the only amount the system may pay as a partial refund on this line (None under v1).
     partial_refund_amount: Optional[float] = None
+    # Policy v3+: the outcome policy sets for this line (e.g. partial_refund for a damaged claim the inspection
+    # didn't confirm). The system must use it; a reviewer may decide otherwise.
+    required_resolution: str | None = None
     objective_deny_code: Optional[str] = None     # outside_return_window | final_sale
     evidence_ids: list[str] = Field(default_factory=list)
 

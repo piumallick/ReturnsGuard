@@ -132,3 +132,16 @@ def test_effects_put_refund_last():
     effects = build_effects("C1", "O1", "D1", d, received_lines={"C1-R1"})
     assert [e["effect_type"] for e in effects] == ["set_disposition", "close_return", "refund"]
     assert [e["step_no"] for e in effects] == [1, 2, 3]
+
+
+def test_system_must_follow_the_policy_outcome_for_unconfirmed_damage(order, charge):
+    from returnguard.policy.loader import load_policy
+    p = _policy(order, charge, load_policy("v3"), condition="like_new")
+    assert p.lines[0].required_resolution == "partial_refund"
+    deny = _decision(resolution="deny", refund_amount=0.0, disposition="restock", denial_reason_code="condition_inconsistent")
+    r = validate(deny, p, EVID)
+    assert not r.ok and any("partial refund of exactly $30.00" in e and "not deny" in e for e in r.errors)
+    assert validate(_decision(resolution="partial_refund", refund_amount=30.0, disposition="refurbish"), p, EVID).ok
+    assert validate(deny, p, EVID, decided_by_human=True).ok  # a reviewer may still deny
+    # under v2 the same denial is allowed (it goes to a person as a subjective denial)
+    assert validate(deny, _policy(order, charge, load_policy("v2"), condition="like_new"), EVID).ok

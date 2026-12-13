@@ -48,6 +48,14 @@ def validate(decision: Decision, policy: PolicyResult, evidence: dict[str, dict]
                           f"${c.partial_refund_amount:.2f} under policy {policy.policy_version} "
                           f"(partial_refund_amount), not ${amt:.2f}.")
 
+        # Policy v3+: the policy sets the outcome for this line. A reviewer may decide otherwise; the system may not.
+        if c.required_resolution and res != c.required_resolution and not decided_by_human:
+            amount = (f" of exactly ${c.partial_refund_amount:.2f}"
+                      if c.required_resolution == "partial_refund" and c.partial_refund_amount is not None else "")
+            errors.append(f"{c.return_line_id}: damage was claimed but the inspection recorded '{c.condition}'; "
+                          f"under policy {policy.policy_version} this line gets "
+                          f"{c.required_resolution.replace('_', ' ')}{amount} (required_resolution), not {res}.")
+
         # R-01 per line
         if amt > c.max_refundable + EPS:
             errors.append(f"{c.return_line_id}: refund ${amt:.2f} exceeds the maximum refundable "

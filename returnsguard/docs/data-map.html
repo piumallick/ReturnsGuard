@@ -189,7 +189,7 @@ h2.big{font-size:clamp(30px,4vw,44px);max-width:20ch}
  <div class="wrap tiers">
   <div>
    <h2 id="vt">Where the claim lands</h2>
-   <p><code>policy_v1.yaml</code> and <code>policy_v2.yaml</code> are the only files that are config, not data. v2 is active (<code>POLICY_VERSION</code>) and adds one rule: a partial refund pays half of what is left after the restocking fee. Both set the same tier boxes below from refund amount and risk score.</p>
+   <p><code>policy_v1.yaml</code> to <code>policy_v3.yaml</code> are the only files that are config, not data. v3 is active (<code>POLICY_VERSION</code>). v2 added that a partial refund pays half of what is left after the restocking fee; v3 adds that a damaged claim the inspection didn't confirm gets that partial refund, not a denial. All three set the same tier boxes below from refund amount and risk score.</p>
    <div class="fig t" id="tf" role="img" aria-label="Tier chart: refund amount against risk score, with the selected claim plotted"><svg id="ts"></svg></div>
   </div>
   <div>
@@ -536,7 +536,7 @@ const CAT=[
  ['payments.csv',42049,'Payments (Stripe-style)','payment_event_id','orders'],['returns.csv',6000,'Intake API','case_id','orders, customers, return_lines, risk_scores'],
  ['return_lines.csv',7049,'Intake API','return_line_id','returns, order_lines, inspections, wms_events'],['inspections.csv',6144,'Warehouse','inspection_id','return_lines'],
  ['wms_events.jsonl',6339,'Warehouse webhooks','event_id','return_lines'],['risk_scores.csv',6000,'Risk service','case_id','returns'],
- ['policy_v1.yaml',null,'Policy config','policy_version','read by the policy engine'],['policy_v2.yaml',null,'Policy config (active)','policy_version','v1 plus partial_refund_rate'],['truth/personas.csv',5000,'Eval only','customer_id','customers'],['truth/golden.jsonl',400,'Eval only','case_id','returns']];
+ ['policy_v1.yaml',null,'Policy config','policy_version','read by the policy engine'],['policy_v2.yaml',null,'Policy config','policy_version','v1 plus partial_refund_rate'],['policy_v3.yaml',null,'Policy config (active)','policy_version','v2 plus unconfirmed_damage'],['truth/personas.csv',5000,'Eval only','customer_id','customers'],['truth/golden.jsonl',400,'Eval only','case_id','returns']];
 $('cat').tBodies[0].innerHTML=CAT.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td class="n">${r[1]==null?'1 file':fmt(r[1])}</td><td>${esc(r[2])}</td><td><code>${esc(r[3])}</code></td><td>${esc(r[4])}</td></tr>`).join('');
 
 const bars=(el,rows,max)=>{$(el).innerHTML=rows.map(([l,v,c,sub])=>`<div class="bar"><span>${esc(l)}${sub?`<small>${esc(sub)}</small>`:''}</span><span class="t"><i style="width:${Math.max(1,v/max*100)}%;background:${c}"></i></span><span class="v">${fmt(v)}</span></div>`).join('')};
@@ -573,7 +573,7 @@ const T=[
  {id:'webhook_seen',c:4,r:0,g:'exe',n:0,k:'event_id',p:'Warehouse event IDs already handled.',
   v:[['event_id','primary key: a second "item received" with the same ID conflicts and is ignored']],
   w:'The webhook endpoint. Empty now because no events have been replayed since the last reset.'},
- {id:'policy_version',c:0,r:1,g:'in',n:2,k:'policy_version, rules',p:'The return rules: windows, tier limits, restocking fees and, from v2, the partial-refund amount. Two versions today; v2 is active.',
+ {id:'policy_version',c:0,r:1,g:'in',n:3,k:'policy_version, rules',p:'The return rules: windows, tier limits, restocking fees, from v2 the partial-refund amount, and from v3 the outcome for damage the inspection didn\'t confirm. Three versions today; v3 is active.',
   v:[['rules','the policy as JSON'],['effective_from','when it took effect']],
   w:'Every policy file is seeded at startup. A case keeps the version it started with, even if the active one changes while it waits, and every decision records that version, so an old decision stays explainable after the rules change.'},
  {id:'decision',c:1,r:1,g:'dec',n:700,real:19,k:'decision_id, resolution, decided_by',p:'What was decided and by whom. A case can have several (an AI proposal, then a reviewer\'s edit); the newest counts.',

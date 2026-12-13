@@ -50,7 +50,7 @@ class Settings:
         default_factory=lambda: _env("EVAL_NO_SELF_CONSISTENCY", "false").lower() == "true")
 
     # The policy version new cases are decided under (policy/policy_<version>.yaml). Older decisions keep theirs.
-    policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v2"))
+    policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v3"))
     data_dir: str = field(default_factory=lambda: _env("DATA_DIR", "./data"))
     fault_profile: str = field(default_factory=lambda: _env("FAULT_PROFILE", "none"))
 

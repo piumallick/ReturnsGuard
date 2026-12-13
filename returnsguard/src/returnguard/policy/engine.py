@@ -102,6 +102,12 @@ def evaluate(
               and sku_matches is not False and insp is not None):
             deny_code = "final_sale"
 
+        # Policy v3: damage claimed but not confirmed by the inspection -> the policy outcome, never a denial.
+        required = None
+        if (deny_code is None and rules.get("unconfirmed_damage") and reason == "damaged"
+                and condition is not None and condition != "damaged"):
+            required = rules["unconfirmed_damage"]
+
         if deny_code is None:
             remaining = money(remaining - max_ref)
             ambiguity += _ambiguity(cl["return_line_id"], reason, condition, sku_matches, insp, delivered_at, order)
@@ -113,6 +119,7 @@ def evaluate(
             window_days=window, within_window=within, restocking_fee=fee,
             max_refundable=0.0 if deny_code else max_ref, objective_deny_code=deny_code,
             partial_refund_amount=None if (deny_code or partial is None) else partial,
+            required_resolution=required,
             evidence_ids=[e for e in (evidence_ids.get("order"), evidence_ids.get("charge"),
                                       evidence_ids.get(f"inspection:{cl['return_line_id']}")) if e],
         ))
@@ -154,6 +161,13 @@ def deterministic_decision(policy: PolicyResult) -> dict:
                               disposition="none", denial_reason_code=c.objective_deny_code,
                               rationale=f"Objective policy fact: {c.objective_deny_code.replace('_', ' ')}.",
                               evidence_ids=c.evidence_ids))
+            continue
+        if c.required_resolution == "partial_refund" and c.partial_refund_amount is not None:
+            lines.append({"return_line_id": c.return_line_id, "resolution": "partial_refund",
+                          "refund_amount": c.partial_refund_amount, "disposition": "refurbish",
+                          "denial_reason_code": None,
+                          "rationale": "Damage claimed but not confirmed by inspection: policy partial refund.",
+                          "evidence_ids": c.evidence_ids})
             continue
         if c.reason_code == "not_received":
             disp = "none"

@@ -13,7 +13,7 @@ POLICY_DIR = Path(__file__).parent
 
 @lru_cache(maxsize=8)
 def load_policy(version: str | None = None) -> dict:
-    """The policy rules. With no version, the active one (POLICY_VERSION, default v2)."""
+    """The policy rules. With no version, the active one (POLICY_VERSION, default v3)."""
     if version is None:
         from returnguard.config import get_settings
         version = get_settings().policy_version
@@ -36,10 +36,16 @@ def _check(rules: dict) -> None:
     rate = rules.get("partial_refund_rate")
     if rate is not None and not (0 < float(rate) < 1):
         raise ValueError("partial_refund_rate must be between 0 and 1")
+    ud = rules.get("unconfirmed_damage")
+    if ud is not None:
+        if ud != "partial_refund":
+            raise ValueError("unconfirmed_damage must be 'partial_refund'")
+        if rate is None:
+            raise ValueError("unconfirmed_damage: partial_refund needs partial_refund_rate")
 
 
 def policy_versions() -> list[str]:
-    """Every policy version on disk, e.g. ["v1", "v2"]."""
+    """Every policy version on disk, e.g. ["v1", "v2", "v3"]."""
     return sorted(f.stem.removeprefix("policy_") for f in POLICY_DIR.glob("policy_*.yaml"))
 
 

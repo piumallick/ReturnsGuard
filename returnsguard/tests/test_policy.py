@@ -100,7 +100,7 @@ def test_partial_amount_is_capped_by_what_is_left_on_the_order(order, charge):
 
 def test_a_case_finishes_on_the_policy_version_it_started_with():
     from returnguard.policy.loader import case_policy, case_version, load_policy, policy_versions
-    assert policy_versions() == ["v1", "v2"]
+    assert policy_versions() == ["v1", "v2", "v3"]
     # not started yet: the active version (POLICY_VERSION, default v2)
     assert case_version({"case_id": "RC1"}) is None
     assert case_policy({"case_id": "RC1"})["policy_version"] == load_policy()["policy_version"]
@@ -112,3 +112,52 @@ def test_a_case_finishes_on_the_policy_version_it_started_with():
     ev = {"RC1:policy": {"evidence_id": "RC1:policy", "source": "policy", "payload": {"policy_version": "v1"}}}
     assert case_version({"case_id": "RC1", "evidence": ev}) == "v1"
     assert "partial_refund_rate" not in case_policy({"case_id": "RC1", "evidence": ev})
+
+
+def _damaged(order, charge, condition, rules, line="O1-L1", when=REQ):
+    return _eval(order, charge, rules, "damaged", [{"return_line_id": "C1-R1", "line_id": line, "qty": 1}],
+                 {"C1-R1": {"scanned_sku": "APP-0001" if line == "O1-L1" else "ELE-0002", "condition": condition}},
+                 when=when).lines[0]
+
+
+def test_policy_v3_settles_damage_the_inspection_did_not_confirm(order, charge):
+    from returnguard.policy.loader import load_policy
+    v2, v3 = load_policy("v2"), load_policy("v3")
+    for cond in ("like_new", "new", "used"):
+        line = _damaged(order, charge, cond, v3)
+        assert line.required_resolution == "partial_refund" and line.partial_refund_amount == 30.0  # half of $60
+        assert _damaged(order, charge, cond, v2).required_resolution is None  # v2 leaves it to the AI
+    assert _damaged(order, charge, "damaged", v3).required_resolution is None   # confirmed: full refund
+    assert _damaged(order, charge, None, v3).required_resolution is None        # no condition: a person decides
+    # electronics carries a 15% fee on other reasons, but damaged claims don't: still half the line
+    assert _damaged(order, charge, "like_new", v3, line="O1-L2").partial_refund_amount == 45.0
+
+
+def test_objective_denials_still_win_over_unconfirmed_damage(order, charge):
+    from datetime import timedelta
+
+    from returnguard.policy.loader import load_policy
+    late = _damaged(order, charge, "like_new", load_policy("v3"), when=REQ + timedelta(days=40))
+    assert late.objective_deny_code == "outside_return_window" and late.required_resolution is None
+    sale = {**order, "lines": [{**order["lines"][0], "final_sale": True}, order["lines"][1]]}
+    fs = _damaged(sale, charge, "like_new", load_policy("v3"))
+    assert fs.objective_deny_code == "final_sale" and fs.required_resolution is None
+
+
+def test_rules_only_path_follows_the_required_outcome(order, charge):
+    from returnguard.policy.loader import load_policy
+    p = _eval(order, charge, load_policy("v3"), "damaged", [{"return_line_id": "C1-R1", "line_id": "O1-L1", "qty": 1}],
+              {"C1-R1": {"scanned_sku": "APP-0001", "condition": "like_new"}})
+    line = engine.deterministic_decision(p)["lines"][0]
+    assert (line["resolution"], line["refund_amount"], line["disposition"]) == ("partial_refund", 30.0, "refurbish")
+
+
+def test_policy_v3_needs_a_partial_rate():
+    import pytest
+
+    from returnguard.policy.loader import _check, load_policy
+    bad = {k: v for k, v in load_policy("v3").items() if k != "partial_refund_rate"}
+    with pytest.raises(ValueError, match="needs partial_refund_rate"):
+        _check(bad)
+    with pytest.raises(ValueError, match="must be 'partial_refund'"):
+        _check({**load_policy("v3"), "unconfirmed_damage": "deny"})

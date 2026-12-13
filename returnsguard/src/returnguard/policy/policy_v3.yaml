@@ -1,0 +1,35 @@
+# ReturnGuard policy, versioned config (BR-11). Thresholds are starting values to tune on the test set.
+# v2 (2026-12-13) adds partial_refund_rate. v1 is kept unchanged so older decisions stay explainable.
+# v3 (2026-12-13) adds unconfirmed_damage. v1 and v2 stay loadable; a case finishes on the version it started with.
+policy_version: "v3"
+effective_from: "2026-12-13"
+return_window_days:
+  apparel: 30
+  footwear: 30
+  electronics: 15
+  home: 30
+  beauty: 30
+# v2: a partial refund is a fixed share of the line's refundable amount (after any restocking fee),
+# never a judgement call. The engine computes it per line and the validator holds the system to it.
+partial_refund_rate: 0.5
+# v3: a "damaged" claim whose inspection records the item as not damaged (new, like_new or used) gets this
+# outcome, at the policy amount above: half the line, since damaged claims carry no restocking fee. Not a
+# denial: the claim has some merit (damage in transit is hard to prove) and the evidence doesn't support a
+# full refund. Found by reviewer-correction memory: on pol6 the AI denied 10 such cases the labels paid.
+# Objective facts still win: outside the return window or final sale is still a denial.
+unconfirmed_damage: partial_refund
+restocking_fee_rate:
+  apparel: 0.0
+  footwear: 0.0
+  electronics: 0.15
+  home: 0.0
+  beauty: 0.0
+tiers:
+  tier1_max_amount: 75
+  tier1_max_risk: 0.2
+  tier2_max_amount: 250
+  tier2_max_risk: 0.7
+confidence_threshold: 0.75
+evidence_stale_after_hours: 72
+park_timeout_days: 14
+review_sla_hours: 24

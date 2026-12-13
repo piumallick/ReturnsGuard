@@ -75,7 +75,7 @@ The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%
 | BR-08, R-07 (kill switch) | `settings` table; `tiers.py` forces humans; the relay runs only human-approved effects |
 | FR-03 (manipulation) | `guardrails/injection.py` plus the injection classifier prompt |
 | FR-20, PII | `observability.py` (LangSmith), `guardrails/pii.py`; every prompt and trace is masked |
-| BR-11 (policy as config) | `policy/policy_v1.yaml`, `policy/policy_v2.yaml` (`POLICY_VERSION`, default `v2`), pinned per decision |
+| BR-11 (policy as config) | `policy/policy_v1.yaml` to `policy_v3.yaml` (`POLICY_VERSION`, default `v3`), pinned per case |
 | A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
 | Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |
 | Reviewer aid: similar past cases | `precedents.py`, `llm/embeddings.py`, `case_profile` table (pgvector) |
@@ -120,7 +120,7 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 | `get_case` | One case: masked case file, evidence, latest audit events |
 | `similar_cases` | Resolved cases most like this one |
 | `review_patterns` | How reviewers handled cases like this one (reviewer-correction memory) |
-| `policy_preview` | What the case's items would get under each policy version (v1 vs v2) |
+| `policy_preview` | What the case's items would get under each policy version (v1, v2, v3) |
 | `policy_rules` | The configured policy, active or a given version |
 | `recent_outcomes` | Recent refunds, or every customer message queued or sent |
 | `ops_summary` | Live counts, cost, p95 auto-resolve time, kill switch state |
@@ -152,7 +152,7 @@ Offline results at this commit:
 | | Auto-resolve | Accuracy | Unsafe auto-refunds | Escalation recall | Fraud-based auto-denials |
 |---|---|---|---|---|---|
 | Fake reasoner | 75.0% | 99.5% | 0 | 100% | 0 |
-| B1 rules-only | 62.5% | 78.2% | 0 | 100% | 0 |
+| B1 rules-only | 65.5% | 82.8% | 0 | 100% | 0 |
 
 **Read these carefully.** The fake reasoner shares logic with the reference labels, so its accuracy is circular. It proves the plumbing, not model quality. The useful result is that the rules-only baseline makes wrong proposals 22% of the time, yet the guardrails still allow zero unsafe actions. (Before the `risk-v4.0` data, these were 71.5% and 58.2% auto-resolve.)
 
@@ -166,6 +166,7 @@ Offline results at this commit:
 | Fitted weights, realistic risk scores (`risk-v4.0`, new run) | 66.6% | 90.4% | **1** | 98.8%* | 14.8 s | $0.00063 |
 | ... plus the no-condition rule and weights refitted on both runs (new run) | 66.8% | 90.1% | **1** | 98.8%* | 15.8 s | $0.00065 |
 | ... plus policy v2: partial amount fixed by policy (new run) | 72.0% | 94.8% | **0** | 98.8%* | 14.3 s | $0.00065 |
+| ... plus policy v3: unconfirmed damage settled by policy (new run) | 73.6% | 97.5% | **0** | 98.8%* | 15.7 s | $0.00067 |
 
 **Realistic risk scores (last three rows).** Earlier runs used risk scores drawn from each customer's hidden persona, which leaked the answer key into routing. `risk-v4.0` scores claims from observable history only (see `data/DATA_README.md`), so 79 of the 400 labels changed tier. With it:
 
@@ -180,6 +181,8 @@ All the unsafe auto-refunds in the earlier runs were Tier 2 partial refunds wher
 **Fitted weights** (`evals/calibration.md`, 371 Tier 2 cases from the two runs before the last): evidence 0.00, validation 0.30, consistency 0.70, self-rating 0.00. Brier score 0.077 with the hand-set weights → 0.066 (0.068 cross-validated). 98% of cases scoring 0.75 or more were correct; below 0.75, about half were. Self-rating correlates with being correct (+0.41) but adds nothing once vote agreement and validation are known, and evidence completeness barely varies. The first fit, on 181 cases from one run, gave evidence 0.05, validation 0.15, consistency 0.65, self-rating 0.15.
 
 **Policy v2: the partial amount is now a rule.** `policy_v2.yaml` adds `partial_refund_rate: 0.5`: a partial refund pays half of what is left after the restocking fee, capped at what is still refundable on the order. The engine works the amount out for each line (`partial_refund_amount`), the prompt tells the AI to use it as given, and the validator rejects any other amount unless a person decided it. The AI now decides only between full refund, partial refund and denial. The amounts match all 75 partial-refund lines in the labels to the cent. v1 stays loadable (`POLICY_VERSION=v1`), and every decision records the version it used. `POLICY_VERSION` applies to new cases only: a case is pinned to the active version the first time its evidence is gathered, and a case that is parked or waiting for review when the version changes finishes on the version it started with.
+
+**Policy v3: damage the inspection didn't confirm.** Found by the reviewer-correction memory: on the pol6 run, for "damaged" claims where the inspection recorded the item as not damaged (new, like-new or used), the AI proposed a denial on 10 cases the labels paid a partial refund. The largest group was like-new apparel (4 of 4). `policy_v3.yaml` adds `unconfirmed_damage: partial_refund`. The engine marks those lines with `required_resolution`, the prompts (`reasoner_v3`, `resample_v4`, `resample_alt_v3`) say to use it, and the validator rejects any other outcome from the system; a reviewer can still deny. The amount is the v2 partial amount, half the line, since damaged claims carry no restocking fee. Objective facts still win: outside the window or final sale is still a denial. On the live run (pol7), the 21 damaged claims with an unconfirmed line went from 7 correct to 21 of 21, and from 7 to 15 resolved automatically. Overall accuracy rose from 94.8% to 97.5%, with no unsafe auto-refunds; p95 latency was 15.7 s, just over the 15 s target (not a release blocker; runs have ranged from 13.2 s to 16.8 s). v3 settles 18 golden lines and agrees with the labels on all 18; the rules-only baseline went from 62.5% to 65.5% auto-resolve and 78.2% to 82.8% accuracy. This encodes the reference labels' convention (pay half when damage can't be confirmed), which is a business choice worth confirming before production.
 
 **Caveats.** The labels come from reference rules that were not hand-reviewed (see `data/DATA_README.md`). Choosing between a full and a partial refund is still the AI's judgement and can be wrong; policy v2 removes guessed amounts but not wrong choices. Refit the confidence weights after any prompt, model or policy change.
 
@@ -204,7 +207,7 @@ src/returnguard/
   precedents.py          similar past cases for reviewers (profile, index, search)
   mcp_server.py          read-only MCP server (Claude Code: .mcp.json)
   review_memory.py       reviewer-correction memory (record, patterns); never read by the AI
-  policy/                engine.py, tiers.py, loader.py, preview.py, policy_v1.yaml, policy_v2.yaml
+  policy/                engine.py, tiers.py, loader.py, preview.py, policy_v1.yaml to policy_v3.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
   execution/             lock, effects, outbox, relay, saga
