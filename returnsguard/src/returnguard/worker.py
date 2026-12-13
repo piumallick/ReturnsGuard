@@ -22,7 +22,7 @@ from returnguard.graph.build import build_graph
 from returnguard.guardrails.validator import validate
 from returnguard.models import ClaimIn, PolicyResult, ReviewAction
 from returnguard.observability import setup_tracing, span
-from returnguard.policy.loader import load_policy
+from returnguard.policy.loader import case_policy
 
 log = logging.getLogger("returnguard.worker")
 REQUEUE_DELAY_S = 30
@@ -106,7 +106,7 @@ async def _apply_post_execution_review(case_id: str, values: dict, payload: dict
         await db.set_case(case_id, escalation_reason="edit rejected: " + "; ".join(result.errors)[:900])
         return
     await commit_decision(case_id=case_id, order_id=values["claim"]["order_id"], decision=action.edited_decision,
-                          decided_by=f"human:{action.reviewer_id}", policy_version=load_policy()["policy_version"],
+                          decided_by=f"human:{action.reviewer_id}", policy_version=case_policy(values)["policy_version"],
                           prompt_version=None, model_version=None, received_lines=set(values.get("inspections", {})),
                           customer_message={**customer_message.template(case_id, action.edited_decision,
                                                                         customer_message.item_labels(values))

@@ -30,7 +30,7 @@ from returnguard.models import (
 )
 from returnguard.observability import span
 from returnguard.policy import engine, tiers
-from returnguard.policy.loader import load_policy
+from returnguard.policy.loader import case_policy
 from returnguard.tools.clients import ReadClient
 
 log = logging.getLogger("returnguard.graph")
@@ -152,13 +152,13 @@ async def gather_context(state):
         # FR-05: an inspection without a condition code is incomplete and cannot support a refund (R-05)
         evidence[eid] = {"evidence_id": eid, "source": "inspection", "payload": item,
                          "missing": not item.get("condition"), "stale": False}
-    rules = load_policy()
+    rules = case_policy(state)  # a resumed case keeps the version it started with
     evidence[f"{case_id}:policy"] = {"evidence_id": f"{case_id}:policy", "source": "policy",
                                      "payload": {"policy_version": rules["policy_version"]}}
     await db.save_evidence(case_id, evidence)
 
     updates = {"evidence": evidence, "order": payloads["order"] or {}, "charge": payloads["charge"] or {},
-               "inspections": inspections}
+               "inspections": inspections, "policy_version": rules["policy_version"]}
     if payloads["order"] is None or payloads["charge"] is None:
         updates["fatal"] = "order or payment record unavailable"
         updates["escalation_reasons"] = ["order or payment evidence missing (FR-05)"]
@@ -221,7 +221,7 @@ async def policy_engine(state):
         result = engine.evaluate(
             claim_reason=claim.reason.value, claim_lines=_lines(state), case_id=case_id,
             order=state["order"], charge=state["charge"], inspections=state.get("inspections", {}),
-            rules=load_policy(), requested_at=claim.requested_at, evidence_ids=eids)
+            rules=case_policy(state), requested_at=claim.requested_at, evidence_ids=eids)
     except ValueError as exc:
         return {"fatal": str(exc), "escalation_reasons": [f"policy engine: {exc}"]}
     return {"policy": result.model_dump(mode="json")}
@@ -232,7 +232,7 @@ async def tier_router(state):
     policy = PolicyResult.model_validate(state["policy"])
     t = tiers.route_tier(policy=policy, risk_score=state.get("risk_score"),
                          risk_unavailable=state.get("risk_unavailable", False), kill_switch=await db.kill_switch_on(),
-                         rules=load_policy(), claim_reason=state["claim"]["reason"],
+                         rules=case_policy(state), claim_reason=state["claim"]["reason"],
                          proof_of_delivery=bool(state["order"].get("carrier_proof_of_delivery")))
     tier = t.tier
     if tier == 1 and s.eval_no_fast_path:
@@ -305,7 +305,7 @@ VOTE_TASKS = ("resample", "resample_alt")
 
 async def confidence_gate(state):
     s = get_settings()
-    rules = load_policy()
+    rules = case_policy(state)
     decision = Decision.model_validate(state["decision"])
     policy = state["policy"]
     needs_insp = [ln["return_line_id"] for ln in policy["lines"] if ln.get("reason_code") != "not_received"]
@@ -460,7 +460,7 @@ async def executor(state):
     message, msg_updates = await draft_customer_message(state, decision)
     did = await commit_decision(
         case_id=state["case_id"], order_id=state["claim"]["order_id"], decision=decision,
-        decided_by=state.get("decided_by", "system"), policy_version=load_policy()["policy_version"],
+        decided_by=state.get("decided_by", "system"), policy_version=case_policy(state)["policy_version"],
         prompt_version=versions.get("reasoner_prompt"), model_version=versions.get("reasoner_model"),
         received_lines=set(state.get("inspections", {})), customer_message=message,
         customer_id=state["claim"].get("customer_id"))

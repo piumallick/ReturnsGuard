@@ -104,7 +104,9 @@ class FakeProvider:
 
     @staticmethod
     def _half(line: dict) -> float:
-        """Half the line's value after any restocking fee, never above the line's maximum."""
+        """The policy's partial amount (v2+); under v1, half the value after any fee, capped at the maximum."""
+        if line.get("partial_refund_amount") is not None:
+            return float(line["partial_refund_amount"])
         base = (float(line["line_total"]) - float(line.get("restocking_fee", 0.0))) * 0.5
         return round(min(base, float(line["max_refundable"])) + 1e-9, 2)
 

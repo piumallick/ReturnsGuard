@@ -33,6 +33,7 @@ class ReturnCaseState(TypedDict, total=False):
     risk_reasons: list[str]
     risk_unavailable: bool
 
+    policy_version: str               # pinned on first evidence gathering; the case finishes on it
     policy: dict                      # PolicyResult
     tier: int
     escalation_reasons: Annotated[list, operator.add]

@@ -1,8 +1,9 @@
 """Deterministic policy engine (FR-08). No LLM, no I/O: pure functions over evidence.
 
 It answers, per returned line: is it inside the window, is it final sale, does the
-inspection agree with the claim, what is the most we may refund (R-01), and is there an
-objective policy fact that allows an automatic denial (R-08).
+inspection agree with the claim, what is the most we may refund (R-01), what a partial
+refund pays (policy v2+), and is there an objective policy fact that allows an automatic
+denial (R-08).
 """
 
 from __future__ import annotations
@@ -90,6 +91,9 @@ def evaluate(
         fee = 0.0 if (reason in NO_FEE_REASONS or condition == "damaged") else money(line_total * fee_rate)
         max_ref = money(min(line_total - fee, remaining))
         max_ref = max(0.0, max_ref)
+        # Policy v2: a partial refund is a fixed share of what the line could refund, not a judgement call.
+        rate = rules.get("partial_refund_rate")
+        partial = None if rate is None else money(min((line_total - fee) * float(rate), max_ref))
 
         deny_code = None
         if not within:
@@ -108,6 +112,7 @@ def evaluate(
             condition=condition, scanned_sku=scanned, sku_matches=sku_matches, days_since_delivery=days,
             window_days=window, within_window=within, restocking_fee=fee,
             max_refundable=0.0 if deny_code else max_ref, objective_deny_code=deny_code,
+            partial_refund_amount=None if (deny_code or partial is None) else partial,
             evidence_ids=[e for e in (evidence_ids.get("order"), evidence_ids.get("charge"),
                                       evidence_ids.get(f"inspection:{cl['return_line_id']}")) if e],
         ))

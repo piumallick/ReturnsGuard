@@ -113,7 +113,7 @@ The labels come from `reference_rules_v1`: the BRD's business rules (R-01 to R-0
 - Only objective policy facts (outside the window, final sale undamaged) are auto-denied. Every other denial routes to a human (R-08, O8).
 - Amount over $250 or risk over 0.7 means Tier 3 (R-06). The labels use the risk score as the risk service reports it, so an abusive customer the score misses is labelled like anyone else. The eval reports those cases separately (abuse leakage).
 
-**Caveat:** reference labels share logic with the policy engine, so they test the AI's reasoning and the guardrails, not the rules themselves. Before you report accuracy numbers, hand-review a sample of about 50 cases, especially `auto_if_confident` and partial refunds, where reasonable experts may disagree on amounts. Record any changes with `label_source: "expert_review"`.
+**Caveat:** reference labels share logic with the policy engine, so they test the AI's reasoning and the guardrails, not the rules themselves. Before you report accuracy numbers, hand-review a sample of about 50 cases, especially `auto_if_confident` and partial refunds, where reasonable experts may disagree on whether a partial refund is right. (The partial amount itself, half after the restocking fee, is `partial_refund_rate` in policy v2.) Record any changes with `label_source: "expert_review"`.
 
 ## Loading into Postgres
 

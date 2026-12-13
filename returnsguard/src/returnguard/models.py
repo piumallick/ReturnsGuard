@@ -107,6 +107,8 @@ class LineContext(BaseModel):
     within_window: bool
     restocking_fee: float
     max_refundable: float
+    # Policy v2+: the only amount the system may pay as a partial refund on this line (None under v1).
+    partial_refund_amount: Optional[float] = None
     objective_deny_code: Optional[str] = None     # outside_return_window | final_sale
     evidence_ids: list[str] = Field(default_factory=list)
 

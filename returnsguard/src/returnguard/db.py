@@ -12,7 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from returnguard.config import get_settings
 from returnguard.guardrails.pii import mask_obj
-from returnguard.policy.loader import load_policy
+from returnguard.policy.loader import load_policy, policy_versions
 
 _pool: AsyncConnectionPool | None = None
 
@@ -41,13 +41,16 @@ async def conn():
         yield c
 
 
-async def ensure_policy_rows(version: str = "v1") -> None:
-    rules = load_policy(version)
+async def ensure_policy_rows() -> None:
+    """Register every policy file, not only the active one: a case pinned to an older version
+    still records decisions under it (BR-11)."""
     async with (await get_pool()).connection() as c:
-        await c.execute(
-            "INSERT INTO policy_version (policy_version, rules, effective_from) VALUES (%s, %s, %s) "
-            "ON CONFLICT (policy_version) DO NOTHING",
-            (rules["policy_version"], Jsonb(rules), rules.get("effective_from", "2025-06-01")))
+        for version in policy_versions():
+            rules = load_policy(version)
+            await c.execute(
+                "INSERT INTO policy_version (policy_version, rules, effective_from) VALUES (%s, %s, %s) "
+                "ON CONFLICT (policy_version) DO NOTHING",
+                (rules["policy_version"], Jsonb(rules), rules.get("effective_from", "2025-06-01")))
 
 
 # ---------------------------------------------------------------- audit (append-only)

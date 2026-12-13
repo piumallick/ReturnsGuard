@@ -36,9 +36,17 @@ def validate(decision: Decision, policy: PolicyResult, evidence: dict[str, dict]
             errors.append(f"{c.return_line_id}: a denial must have refund_amount 0 (R-02).")
         if res in ("full_refund", "store_credit") and amt <= EPS and c.max_refundable > EPS:
             errors.append(f"{c.return_line_id}: {res} needs a positive amount.")
-        if res == "partial_refund" and not (EPS < amt < c.max_refundable - EPS):
+        at_policy_amount = c.partial_refund_amount is not None and abs(amt - c.partial_refund_amount) <= 0.01 + EPS
+        if res == "partial_refund" and not (EPS < amt < c.max_refundable - EPS) and not at_policy_amount:
             errors.append(f"{c.return_line_id}: partial_refund must be above 0 and below the maximum "
                           f"${c.max_refundable:.2f}.")
+
+        # Policy v2+: the partial amount is fixed by policy. A reviewer may set another amount; the system may not.
+        if (res == "partial_refund" and c.partial_refund_amount is not None and not decided_by_human
+                and not at_policy_amount):
+            errors.append(f"{c.return_line_id}: a partial refund on this line is exactly "
+                          f"${c.partial_refund_amount:.2f} under policy {policy.policy_version} "
+                          f"(partial_refund_amount), not ${amt:.2f}.")
 
         # R-01 per line
         if amt > c.max_refundable + EPS:

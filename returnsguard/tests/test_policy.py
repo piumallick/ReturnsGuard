@@ -71,3 +71,44 @@ def test_not_received_against_proof_of_delivery_goes_to_human(rules):
     t = tiers.route_tier(policy=_policy(40), risk_score=0.1, risk_unavailable=False, kill_switch=False, rules=rules,
                          claim_reason="not_received", proof_of_delivery=True)
     assert t.tier == 3
+
+
+def test_policy_v2_fixes_the_partial_refund_amount(order, charge):
+    from returnguard.policy.loader import load_policy
+    v2, v1 = load_policy("v2"), load_policy("v1")
+    # Electronics, worn: $90 line, 15% restocking fee -> refundable $76.50, partial = half = $38.25.
+    lines = [{"return_line_id": "C1-R1", "line_id": "O1-L2", "qty": 1}]
+    insp = {"C1-R1": {"scanned_sku": "ELE-0002", "condition": "used"}}
+    p = _eval(order, charge, v2, "not_as_described", lines, insp)
+    assert p.policy_version == "v2"
+    assert p.lines[0].max_refundable == 76.5 and p.lines[0].partial_refund_amount == 38.25
+    # Damaged claim on an undamaged item: no fee, so half the line.
+    p = _eval(order, charge, v2, "damaged", [{"return_line_id": "C1-R1", "line_id": "O1-L1", "qty": 1}],
+              {"C1-R1": {"scanned_sku": "APP-0001", "condition": "like_new"}})
+    assert p.lines[0].partial_refund_amount == 30.0
+    # v1 has no rule, so no fixed amount.
+    assert _eval(order, charge, v1, "not_as_described", lines, insp).lines[0].partial_refund_amount is None
+
+
+def test_partial_amount_is_capped_by_what_is_left_on_the_order(order, charge):
+    from returnguard.policy.loader import load_policy
+    low = {**charge, "refunded_total": 130.0}  # only $20 left on a $150 order
+    p = _eval(order, low, load_policy("v2"), "damaged", [{"return_line_id": "C1-R1", "line_id": "O1-L1", "qty": 1}],
+              {"C1-R1": {"scanned_sku": "APP-0001", "condition": "like_new"}})
+    assert p.lines[0].max_refundable == 20.0 and p.lines[0].partial_refund_amount == 20.0
+
+
+def test_a_case_finishes_on_the_policy_version_it_started_with():
+    from returnguard.policy.loader import case_policy, case_version, load_policy, policy_versions
+    assert policy_versions() == ["v1", "v2"]
+    # not started yet: the active version (POLICY_VERSION, default v2)
+    assert case_version({"case_id": "RC1"}) is None
+    assert case_policy({"case_id": "RC1"})["policy_version"] == load_policy()["policy_version"]
+    # pinned field wins over everything else
+    assert case_policy({"case_id": "RC1", "policy_version": "v1",
+                        "policy": {"policy_version": "v2"}})["policy_version"] == "v1"
+    # checkpoint from before pinning: the engine's stamped version, then the case's policy evidence
+    assert case_version({"case_id": "RC1", "policy": {"policy_version": "v1"}}) == "v1"
+    ev = {"RC1:policy": {"evidence_id": "RC1:policy", "source": "policy", "payload": {"policy_version": "v1"}}}
+    assert case_version({"case_id": "RC1", "evidence": ev}) == "v1"
+    assert "partial_refund_rate" not in case_policy({"case_id": "RC1", "evidence": ev})

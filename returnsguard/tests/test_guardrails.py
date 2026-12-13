@@ -58,6 +58,19 @@ def test_evidence_contradiction_blocks_system_full_refund(order, charge, rules):
     assert validate(d, p, EVID, decided_by_human=True).ok  # a human may decide otherwise
 
 
+def test_system_partial_refund_must_match_the_policy_amount(order, charge, rules):
+    # Damaged claim, item inspected like new: the policy's partial amount is half of $60.
+    p = _policy(order, charge, rules, condition="like_new")
+    assert p.lines[0].partial_refund_amount == 30.0
+    exact = _decision(resolution="partial_refund", refund_amount=30.0, disposition="refurbish")
+    assert validate(exact, p, EVID).ok
+    guess = _decision(resolution="partial_refund", refund_amount=41.0, disposition="refurbish")
+    r = validate(guess, p, EVID)
+    assert not r.ok and any("exactly $30.00" in e for e in r.errors)
+    # A reviewer keeps discretion over the amount.
+    assert validate(guess, p, EVID, decided_by_human=True).ok
+
+
 def test_gate_blocks_subjective_denial_and_low_confidence(rules):
     d = Decision.model_validate({"lines": [{"return_line_id": "C1-R1", "resolution": "deny", "refund_amount": 0,
                                             "disposition": "restock", "denial_reason_code": "item_matches_order"}]})

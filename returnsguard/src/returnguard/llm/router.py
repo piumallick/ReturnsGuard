@@ -26,8 +26,8 @@ PROMPT_DIR = Path(__file__).parent / "prompts"
 TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "resample_alt": "small",
               "reasoner": "frontier", "case_file": "frontier", "customer_message": "small",
               "reviewer_qa": "frontier"}
-PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v2",
-                  "resample_alt": "resample_alt_v1", "reasoner": "reasoner_v1", "case_file": "case_file_v1",
+PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v3",
+                  "resample_alt": "resample_alt_v2", "reasoner": "reasoner_v2", "case_file": "case_file_v1",
                   "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1"}
 
 

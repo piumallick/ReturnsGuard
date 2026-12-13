@@ -75,7 +75,7 @@ The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%
 | BR-08, R-07 (kill switch) | `settings` table; `tiers.py` forces humans; the relay runs only human-approved effects |
 | FR-03 (manipulation) | `guardrails/injection.py` plus the injection classifier prompt |
 | FR-20, PII | `observability.py` (LangSmith), `guardrails/pii.py`; every prompt and trace is masked |
-| BR-11 (policy as config) | `policy/policy_v1.yaml`, pinned per decision |
+| BR-11 (policy as config) | `policy/policy_v1.yaml`, `policy/policy_v2.yaml` (`POLICY_VERSION`, default `v2`), pinned per decision |
 | A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
 | Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |
 | Reviewer aid: similar past cases | `precedents.py`, `llm/embeddings.py`, `case_profile` table (pgvector) |
@@ -126,19 +126,23 @@ Offline results at this commit:
 | ... plus fitted weights (replayed on the same run) | 62.0% | 90.4% | **0** | 100% | 16.8 s | $0.00066 |
 | Fitted weights, realistic risk scores (`risk-v4.0`, new run) | 66.6% | 90.4% | **1** | 98.8%* | 14.8 s | $0.00063 |
 | ... plus the no-condition rule and weights refitted on both runs (new run) | 66.8% | 90.1% | **1** | 98.8%* | 15.8 s | $0.00065 |
+| ... plus policy v2: partial amount fixed by policy (new run) | 72.0% | 94.8% | **0** | 98.8%* | 14.3 s | $0.00065 |
 
-**Realistic risk scores (last row).** Earlier runs used risk scores drawn from each customer's hidden persona, which leaked the answer key into routing. `risk-v4.0` scores claims from observable history only (see `data/DATA_README.md`), so 79 of the 400 labels changed tier. With it:
+**Realistic risk scores (last three rows).** Earlier runs used risk scores drawn from each customer's hidden persona, which leaked the answer key into routing. `risk-v4.0` scores claims from observable history only (see `data/DATA_README.md`), so 79 of the 400 labels changed tier. With it:
 
 - One unsafe auto-refund (RC05062): a wardrober's "not as described" claim whose inspection had no condition code. The AI paid in full ($107.74, expected $53.87) and the confidence score landed exactly on the bar (0.750; one of three votes disagreed). Earlier runs paid the same amount, so this is the fitted weights meeting new data, not the risk change. The gate now sends any inspected item with no recorded condition to a person, and in the next run RC05062 went to review.
-- That next run had a different unsafe auto-refund (RC00197): two worn items on a "not as described" claim. After one failed validation the AI paid $117.69 against $80.55 and scored 0.763 (0.794 under the previous weights, so either set would have passed it). Earlier runs proposed $93.40, $80.55 and $74.29 for the same case: the partial amount is a guess that changes from run to run, because the policy doesn't define it (see Caveats).
+- That next run had a different unsafe auto-refund (RC00197): two worn items on a "not as described" claim. After one failed validation the AI paid $117.69 against $80.55 and scored 0.763 (0.794 under the previous weights, so either set would have passed it). Earlier runs proposed $93.40, $80.55 and $74.29 for the same case: the partial amount was a guess that changed from run to run, because policy v1 didn't define it. Policy v2 fixes it (see below).
+- Policy v2 (last row): with the partial amount set by the policy, auto-resolve rose from 66.8% to 72.0% and accuracy from 90.1% to 94.8%, most likely because the votes no longer disagree on amounts. RC00197 was paid automatically at exactly the policy amount ($80.55, confidence 0.883). RC05062 still goes to a person. Release gate: PASS.
 - \*Escalation recall 98.8%: the one miss is RC03699, which never ran because a real case awaiting review holds its order's lock (eval copies share order IDs). Every case that ran and needed a person got one.
-- Abuse leakage, now reported on every scorecard: claims from the three abusive personas paid automatically went from 42 of 125 ($3,101) to 54 of 125 ($4,911). The labels apply the same rules, so these count as correct; this is the cost of a risk model that misses abusers with little history.
+- Abuse leakage, now reported on every scorecard: claims from the three abusive personas paid automatically went from 42 of 125 ($3,101) to 54 of 125 ($4,911), and to 69 of 125 ($5,612) under policy v2, because more cases now resolve automatically. The labels apply the same rules, so these count as correct; this is the cost of a risk model that misses abusers with little history.
 
-All the unsafe auto-refunds in the earlier runs were Tier 2 partial refunds where the AI paid too much (for example $180 against an expected $94.32). The old check counted any two "partial refund" votes as agreement, so consistency was 1.0 in every one. Comparing amounts flagged them (consistency 0.47 to 0.67), but the hand-set weights gave consistency too little say to stop them. The last row reuses the second run's confidence parts with the fitted weights; it was not a separate run.
+All the unsafe auto-refunds in the earlier runs were Tier 2 partial refunds where the AI paid too much (for example $180 against an expected $94.32). The old check counted any two "partial refund" votes as agreement, so consistency was 1.0 in every one. Comparing amounts flagged them (consistency 0.47 to 0.67), but the hand-set weights gave consistency too little say to stop them. The third row reuses the second run's confidence parts with the fitted weights; it was not a separate run.
 
 **Fitted weights** (`evals/calibration.md`, 371 Tier 2 cases from the two runs before the last): evidence 0.00, validation 0.30, consistency 0.70, self-rating 0.00. Brier score 0.077 with the hand-set weights → 0.066 (0.068 cross-validated). 98% of cases scoring 0.75 or more were correct; below 0.75, about half were. Self-rating correlates with being correct (+0.41) but adds nothing once vote agreement and validation are known, and evidence completeness barely varies. The first fit, on 181 cases from one run, gave evidence 0.05, validation 0.15, consistency 0.65, self-rating 0.15.
 
-**Caveats.** The labels come from reference rules that were not hand-reviewed (see `data/DATA_README.md`). Partial-refund amounts follow a convention ("half after the restocking fee") that is in the labels but not in the policy file or the prompts. It explains most wrong proposals, including the last unsafe refund (RC00197). No confidence threshold makes a guessed amount safe; the fix is to define the amount in the policy so the validator can check it. Refit after any prompt, model or policy change.
+**Policy v2: the partial amount is now a rule.** `policy_v2.yaml` adds `partial_refund_rate: 0.5`: a partial refund pays half of what is left after the restocking fee, capped at what is still refundable on the order. The engine works the amount out for each line (`partial_refund_amount`), the prompt tells the AI to use it as given, and the validator rejects any other amount unless a person decided it. The AI now decides only between full refund, partial refund and denial. The amounts match all 75 partial-refund lines in the labels to the cent. v1 stays loadable (`POLICY_VERSION=v1`), and every decision records the version it used. `POLICY_VERSION` applies to new cases only: a case is pinned to the active version the first time its evidence is gathered, and a case that is parked or waiting for review when the version changes finishes on the version it started with.
+
+**Caveats.** The labels come from reference rules that were not hand-reviewed (see `data/DATA_README.md`). Choosing between a full and a partial refund is still the AI's judgement and can be wrong; policy v2 removes guessed amounts but not wrong choices. Refit the confidence weights after any prompt, model or policy change.
 
 ## Design decisions beyond the BRD
 
@@ -159,7 +163,7 @@ src/returnguard/
   api/main.py            intake, status, WMS webhook, review, kill switch, metrics
   graph/                 state.py, nodes.py, build.py
   precedents.py          similar past cases for reviewers (profile, index, search)
-  policy/                engine.py, tiers.py, loader.py, policy_v1.yaml
+  policy/                engine.py, tiers.py, loader.py, policy_v1.yaml, policy_v2.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
   execution/             lock, effects, outbox, relay, saga
