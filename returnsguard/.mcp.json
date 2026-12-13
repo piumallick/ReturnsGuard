@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "returnguard": {
+      "type": "stdio",
+      "command": ".venv/bin/python",
+      "args": ["-m", "returnguard.mcp_server"],
+      "env": {"PYTHONPATH": "src"}
+    }
+  }
+}

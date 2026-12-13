@@ -94,6 +94,28 @@ The review UI shows each escalated case's closest resolved precedents, using ret
 - **Embeddings:** fake mode uses deterministic feature hashing, which measures word overlap, not meaning. Live mode uses OpenAI `text-embedding-3-small` at 512 dimensions; Anthropic has no embeddings API, so without `OPENAI_API_KEY` the panel shows none. Switching models re-embeds automatically, and search only compares vectors from the same model.
 - **Requires pgvector:** compose uses `pgvector/pgvector:pg16`. To run natively on Postgres 16, build pgvector from source (Homebrew's formula only targets Postgres 18 and 19).
 
+## Read-only MCP server
+
+`src/returnguard/mcp_server.py` lets Claude, or any MCP client, look at ReturnGuard and answer questions about it, without being able to change anything. Claude Code picks it up from `.mcp.json` in this folder; approve it when prompted. The services must be running (`scripts/run_local.sh start`), and the venv needs the extra: `pip install -e ".[mcp]"`.
+
+| Tool | What it answers |
+|---|---|
+| `review_queue` | Cases waiting for a person: tier, why, proposed refund, confidence, review deadline |
+| `get_case` | One case: masked case file, evidence, latest audit events |
+| `similar_cases` | Resolved cases most like this one |
+| `policy_preview` | What the case's items would get under each policy version (v1 vs v2) |
+| `policy_rules` | The configured policy, active or a given version |
+| `recent_outcomes` | Recent refunds, or every customer message queued or sent |
+| `ops_summary` | Live counts, cost, p95 auto-resolve time, kill switch state |
+| `eval_results` | Release gate and metrics for any live eval run (e.g. `gate5`, `pol6`) |
+| `ask_about_case` | The "Ask the AI" tab: advisory, but logged on the case and billed (about $0.0006) |
+
+**Trust boundary.**
+- **Through the API only.** The server calls the API over HTTP with the reviewer and ops keys, and reads only those keys (and `API_BASE_URL`) from `.env`. It never holds the database URL, the model keys or the payment write key.
+- **Fixed list of requests.** A request filter allows GET on a fixed list of paths and one POST (`ask`); anything else is refused before it leaves the process.
+- **No tool decides anything.** No tool approves, edits or rejects a case, or touches the kill switch: decisions stay with a named person in the review UI.
+- **Masked output.** Results are PII-masked, and the raw claim (untrusted customer text) is never returned, so it can't steer the client's model.
+
 ## Evaluation
 
 ```bash
@@ -160,10 +182,11 @@ The pure core has been run: policy, tiers, validator, confidence, guardrails, ef
 
 ```
 src/returnguard/
-  api/main.py            intake, status, WMS webhook, review, kill switch, metrics
+  api/main.py            intake, status, WMS webhook, review, policy preview, kill switch, metrics
   graph/                 state.py, nodes.py, build.py
   precedents.py          similar past cases for reviewers (profile, index, search)
-  policy/                engine.py, tiers.py, loader.py, policy_v1.yaml, policy_v2.yaml
+  mcp_server.py          read-only MCP server (Claude Code: .mcp.json)
+  policy/                engine.py, tiers.py, loader.py, preview.py, policy_v1.yaml, policy_v2.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
   execution/             lock, effects, outbox, relay, saga

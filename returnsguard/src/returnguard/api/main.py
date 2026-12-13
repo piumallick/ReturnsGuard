@@ -19,6 +19,7 @@ from returnguard.config import get_settings
 from returnguard.llm.router import LLMUnavailable, get_router
 from returnguard.models import ClaimIn, ReviewAction, ReviewerAnswer, ReviewerQuestion
 from returnguard.observability import setup_tracing
+from returnguard.policy import preview as policy_preview
 
 
 @asynccontextmanager
@@ -149,6 +150,18 @@ async def similar_cases(case_id: str, k: int = 5):
     if not await db.get_case(case_id):
         raise HTTPException(404, "case not found")
     return await precedents.search(case_id, k=max(1, min(k, 20)))
+
+
+@app.get("/review/cases/{case_id}/policy-preview", dependencies=[Depends(reviewer_auth)])
+async def case_policy_preview(case_id: str):
+    """The policy engine rerun on this case's stored evidence under every policy version. Decides nothing."""
+    case = await db.get_case(case_id)
+    if not case:
+        raise HTTPException(404, "case not found")
+    async with db.conn() as c:
+        cur = await c.execute("SELECT source, payload FROM evidence WHERE case_id = %s AND NOT missing", (case_id,))
+        evidence = await cur.fetchall()
+    return policy_preview.preview(case_id, case["claim"], evidence)
 
 
 @app.get("/review/accepted", dependencies=[Depends(reviewer_auth)])

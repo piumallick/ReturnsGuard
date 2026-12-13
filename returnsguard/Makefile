@@ -1,7 +1,7 @@
 .PHONY: setup demo up down logs data test lint eval eval-chaos replay-webhooks
 
 setup:            ## local virtualenv for tests and linting
-	python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev,ui]"
+	python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev,ui,mcp]"
 
 data:             ## regenerate the synthetic dataset (deterministic)
 	python scripts/generate_data.py --out data --seed 42
