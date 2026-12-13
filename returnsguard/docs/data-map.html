@@ -189,13 +189,13 @@ h2.big{font-size:clamp(30px,4vw,44px);max-width:20ch}
  <div class="wrap tiers">
   <div>
    <h2 id="vt">Where the claim lands</h2>
-   <p><code>policy_v1.yaml</code> is the one file that is config, not data. It sets the tier boxes below from refund amount and risk score.</p>
+   <p><code>policy_v1.yaml</code> and <code>policy_v2.yaml</code> are the only files that are config, not data. v2 is active (<code>POLICY_VERSION</code>) and adds one rule: a partial refund pays half of what is left after the restocking fee. Both set the same tier boxes below from refund amount and risk score.</p>
    <div class="fig t" id="tf" role="img" aria-label="Tier chart: refund amount against risk score, with the selected claim plotted"><svg id="ts"></svg></div>
   </div>
   <div>
    <h3>Working it through</h3>
    <dl id="vd"></dl>
-   <p class="note">A quick reading from amount and risk only. The real policy engine also sends suspected abuse to Tier 3 and applies restocking fees and per-line resolutions. Other policy values: 14-day park timeout, 24-hour review SLA, evidence stale after 72 hours.</p>
+   <p class="note">A quick reading from amount and risk only. The real policy engine also sends suspected abuse to Tier 3 and applies restocking fees, the fixed partial-refund amount and per-line resolutions. Other policy values: 14-day park timeout, 24-hour review SLA, evidence stale after 72 hours.</p>
   </div>
  </div>
 </section>
@@ -246,7 +246,7 @@ h2.big{font-size:clamp(30px,4vw,44px);max-width:20ch}
 <section class="band alt">
  <div class="wrap">
   <h2>One claim, eighteen seconds, eight tables</h2>
-  <p>Claim RC04161 (Tier 2, a partial refund of $80.71) as it actually went through on Dec 7, 2026, taken from its audit log. Each step lists the rows it wrote.</p>
+  <p>Claim RC04161 (Tier 2, a partial refund of $80.71 under policy v1) as it actually went through on Dec 7, 2026, taken from its audit log. Each step lists the rows it wrote.</p>
   <ol class="life" id="life"></ol>
   <div class="two" style="margin-top:28px">
    <div>
@@ -536,7 +536,7 @@ const CAT=[
  ['payments.csv',42049,'Payments (Stripe-style)','payment_event_id','orders'],['returns.csv',6000,'Intake API','case_id','orders, customers, return_lines, risk_scores'],
  ['return_lines.csv',7049,'Intake API','return_line_id','returns, order_lines, inspections, wms_events'],['inspections.csv',6144,'Warehouse','inspection_id','return_lines'],
  ['wms_events.jsonl',6339,'Warehouse webhooks','event_id','return_lines'],['risk_scores.csv',6000,'Risk service','case_id','returns'],
- ['policy_v1.yaml',null,'Policy config','policy_version','read by the policy engine'],['truth/personas.csv',5000,'Eval only','customer_id','customers'],['truth/golden.jsonl',400,'Eval only','case_id','returns']];
+ ['policy_v1.yaml',null,'Policy config','policy_version','read by the policy engine'],['policy_v2.yaml',null,'Policy config (active)','policy_version','v1 plus partial_refund_rate'],['truth/personas.csv',5000,'Eval only','customer_id','customers'],['truth/golden.jsonl',400,'Eval only','case_id','returns']];
 $('cat').tBodies[0].innerHTML=CAT.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td class="n">${r[1]==null?'1 file':fmt(r[1])}</td><td>${esc(r[2])}</td><td><code>${esc(r[3])}</code></td><td>${esc(r[4])}</td></tr>`).join('');
 
 const bars=(el,rows,max)=>{$(el).innerHTML=rows.map(([l,v,c,sub])=>`<div class="bar"><span>${esc(l)}${sub?`<small>${esc(sub)}</small>`:''}</span><span class="t"><i style="width:${Math.max(1,v/max*100)}%;background:${c}"></i></span><span class="v">${fmt(v)}</span></div>`).join('')};
@@ -573,9 +573,9 @@ const T=[
  {id:'webhook_seen',c:4,r:0,g:'exe',n:0,k:'event_id',p:'Warehouse event IDs already handled.',
   v:[['event_id','primary key: a second "item received" with the same ID conflicts and is ignored']],
   w:'The webhook endpoint. Empty now because no events have been replayed since the last reset.'},
- {id:'policy_version',c:0,r:1,g:'in',n:1,k:'policy_version, rules',p:'The return rules in force: windows, tier limits, restocking fees. Version v1 today.',
+ {id:'policy_version',c:0,r:1,g:'in',n:2,k:'policy_version, rules',p:'The return rules: windows, tier limits, restocking fees and, from v2, the partial-refund amount. Two versions today; v2 is active.',
   v:[['rules','the policy as JSON'],['effective_from','when it took effect']],
-  w:'Seeded at startup. Every decision records the version it used, so an old decision stays explainable after the rules change.'},
+  w:'Every policy file is seeded at startup. A case keeps the version it started with, even if the active one changes while it waits, and every decision records that version, so an old decision stays explainable after the rules change.'},
  {id:'decision',c:1,r:1,g:'dec',n:700,real:19,k:'decision_id, resolution, decided_by',p:'What was decided and by whom. A case can have several (an AI proposal, then a reviewer\'s edit); the newest counts.',
   v:[['decision_id','a hash of case, decider and decision, so committing it twice does nothing'],['resolution','full_refund · partial_refund · deny, or mixed'],['lines','JSON per item: outcome, amount, what happens to the item, rationale, evidence IDs'],['decided_by','system:tier1 · system:tier2 · human:<reviewer>'],['policy, prompt, model version','enough to reproduce it']],
   w:'commit_decision, in the same transaction as its outbox rows.'},
@@ -663,7 +663,7 @@ $('track').innerHTML=[['1','Item handling','Warehouse: restock, refurbish, liqui
 const fl=(s,bg,fg)=>`<span class="pill" style="background:${bg};color:${fg}">${s}</span>`,ar='<span class="a">→</span>';
 $('oflow').innerHTML=fl('pending','#e8edf3','#3b4a5c')+ar+fl('in_flight','#fdf0cf','#7a5600')+ar+fl('done','#dff3ea','#16603f')+'<span class="a">or</span>'+fl('failed','#fbe0d9','#8a2a17')+fl('compensated','#ece6fb','#4b3796')+fl('cancelled','#e8edf3','#3b4a5c');
 
-const SAFE=[['A decision saved without its actions, or the reverse','The outbox rows are written in the same transaction as the decision','outbox'],
+const SAFE=[['The AI guessing a partial-refund amount','Policy v2 sets the amount; the validator rejects any other unless a person decided it','policy_version'],['A decision saved without its actions, or the reverse','The outbox rows are written in the same transaction as the decision','outbox'],
  ['Paying a refund twice','Each row\'s idempotency key goes to the payment API; the relay re-reads the refundable balance first; decision IDs are hashes, so re-committing does nothing','outbox, decision'],
  ['Two cases refunding the same order','One lease row per order, taken by a single conditional INSERT','order_lock'],
  ['The AI moving money itself','Only the relay holds write keys, and it only acts on outbox rows','outbox'],
