@@ -119,6 +119,10 @@ async def review_queue(limit: int = 50):
     async with db.conn() as c:
         cur = await c.execute(
             "SELECT case_id, order_id, tier, escalation_reason, composite_confidence, updated_at, "
+            "claim->>'reason' AS claim_reason, "
+            "(SELECT sum((l->>'refund_amount')::numeric) FROM jsonb_array_elements("
+            "CASE WHEN jsonb_typeof(case_file->'proposal'->'lines') = 'array' "
+            "THEN case_file->'proposal'->'lines' ELSE '[]'::jsonb END) l) AS proposed_refund, "
             "updated_at + interval '24 hours' AS sla_due FROM return_case WHERE status = 'awaiting_review' "
             f"AND {NOT_EVAL} ORDER BY updated_at LIMIT %s", (limit,))
         return await cur.fetchall()

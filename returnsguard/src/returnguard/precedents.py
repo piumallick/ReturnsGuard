@@ -148,6 +148,7 @@ SELECT p.case_id, p.profile, p.profile_text, 1 - (p.embedding <=> %(q)s::vector)
   JOIN LATERAL (SELECT * FROM decision x WHERE x.case_id = p.case_id ORDER BY x.created_at DESC LIMIT 1) d ON true
  WHERE p.embed_model = %(model)s AND p.claim_reason = %(reason)s
    AND p.case_id <> %(case_id)s AND p.customer_id <> %(customer_id)s
+   AND p.case_id NOT LIKE '%%\\_\\_%%'  -- eval-run copies (<prefix>__RC...) are not real precedents
  ORDER BY p.embedding <=> %(q)s::vector
  LIMIT %(k)s
 """
