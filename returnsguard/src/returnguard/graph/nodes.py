@@ -332,7 +332,8 @@ async def confidence_gate(state):
         decision=decision, tier=state["tier"], risk_score=state.get("risk_score"),
         risk_unavailable=state.get("risk_unavailable", False), confidence=score,
         validation_failed=state.get("validation_failed", False), kill_switch=await db.kill_switch_on(),
-        budget_exceeded=state.get("budget_exceeded", False) or updates.get("budget_exceeded", False), rules=rules)
+        budget_exceeded=state.get("budget_exceeded", False) or updates.get("budget_exceeded", False), rules=rules,
+        policy_lines=policy["lines"])
     route = "human" if reasons else "auto"
     await db.set_case(state["case_id"], composite_confidence=score)
     await db.audit(state["case_id"], "confidence_gate", {"score": score, "parts": parts, "route": route,

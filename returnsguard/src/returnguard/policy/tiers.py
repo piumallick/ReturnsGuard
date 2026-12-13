@@ -40,8 +40,12 @@ def route_tier(*, policy: PolicyResult, risk_score: float | None, risk_unavailab
 
 def human_required(*, decision: Decision, tier: int, risk_score: float | None, risk_unavailable: bool,
                    confidence: float | None, validation_failed: bool, kill_switch: bool,
-                   budget_exceeded: bool, rules: dict) -> list[str]:
-    """The confidence gate. Empty list = may auto-execute. Hard rules win over any score."""
+                   budget_exceeded: bool, rules: dict, policy_lines: list[dict] | None = None) -> list[str]:
+    """The confidence gate. Empty list = may auto-execute. Hard rules win over any score.
+
+    policy_lines: the policy engine's per-line facts. An item that was inspected but has no condition
+    recorded goes to a person: the refund depends on the item's state, and the AI can only guess it.
+    """
     t = rules["tiers"]
     out = []
     if kill_switch:
@@ -61,6 +65,9 @@ def human_required(*, decision: Decision, tier: int, risk_score: float | None, r
     for line in decision.lines:
         if line.resolution.value == "deny" and line.denial_reason_code not in OBJECTIVE_DENY_CODES:
             out.append(f"{line.return_line_id}: denial not based on an objective policy fact (R-08)")
+    for pl in policy_lines or []:
+        if pl.get("scanned_sku") is not None and not pl.get("condition"):
+            out.append(f"{pl['return_line_id']}: inspection recorded no condition, so a person must judge the item")
     if tier == 2 and (confidence is None or confidence < rules["confidence_threshold"]):
         out.append(f"confidence {confidence if confidence is not None else 'n/a'} below threshold "
                    f"{rules['confidence_threshold']}")

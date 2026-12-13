@@ -1,6 +1,9 @@
 -- ReturnGuard operational schema (Postgres). Mirrors the BRD ERD (A15) plus
--- lock leases, webhook dedupe, settings (kill switch) and LangGraph checkpoint
--- tables (those are created by the checkpointer's setup() at first start).
+-- lock leases, webhook dedupe, settings (kill switch), the similar-cases index
+-- (case_profile, pgvector) and LangGraph checkpoint tables (checkpoints,
+-- checkpoint_writes, checkpoint_blobs, checkpoint_migrations: created by the
+-- checkpointer's setup() at first start, not here).
+-- Eval runs write here too, with case IDs prefixed '<run>__'; the API hides them.
 
 CREATE TABLE IF NOT EXISTS policy_version (
     policy_version  text PRIMARY KEY,
@@ -13,13 +16,22 @@ CREATE TABLE IF NOT EXISTS return_case (
     order_id              text NOT NULL,
     customer_id           text NOT NULL,
     status                text NOT NULL DEFAULT 'received',
-        -- received | processing | parked | awaiting_review | executing | resolved | closed | failed
-    tier                  smallint,
-    composite_confidence  numeric(4,3),
-    cost_usd              numeric(10,5) NOT NULL DEFAULT 0,
-    claim                 jsonb NOT NULL,          -- raw claim as submitted (untrusted)
-    escalation_reason     text,
-    case_file             jsonb,                   -- reviewer view: summary, proposal, reasons, policy facts
+        -- received        accepted by POST /claims, queued for a worker (also set again when another
+        --                 case holds the order lock and this one is requeued)
+        -- processing      the graph is running
+        -- parked          waiting for the warehouse "item received" webhook (times out after 14 days)
+        -- awaiting_review waiting for a person (also where a compensated execution failure lands)
+        -- executing       decision committed; the relay is working through its outbox rows
+        -- resolved        every outbox step finished; order lock released
+        -- closed          administratively closed without a decision (evals/run.py cleanup)
+        -- failed          reserved terminal state; nothing sets it today
+    tier                  smallint,                -- 1 rules only | 2 AI if confident | 3 always a person
+    composite_confidence  numeric(4,3),            -- calibrated score; weights in guardrails/confidence_weights.json
+    cost_usd              numeric(10,5) NOT NULL DEFAULT 0,  -- all AI spend, including reviewer questions
+    claim                 jsonb NOT NULL,          -- raw claim as submitted (untrusted; never shown to a model)
+    escalation_reason     text,                    -- '; '-joined machine reasons a person must decide
+    case_file             jsonb,                   -- reviewer view: masked summary, proposal, policy facts, risk,
+                                                   -- confidence + parts, escalation reasons, intake facts
     created_at            timestamptz NOT NULL DEFAULT now(),
     updated_at            timestamptz NOT NULL DEFAULT now(),
     parked_at             timestamptz,
@@ -48,8 +60,9 @@ CREATE TABLE IF NOT EXISTS evidence (
 );
 CREATE INDEX IF NOT EXISTS evidence_case_idx ON evidence (case_id);
 
+-- A case can have several decisions (an AI proposal, then a reviewer's edit); the newest one counts.
 CREATE TABLE IF NOT EXISTS decision (
-    decision_id     text PRIMARY KEY,
+    decision_id     text PRIMARY KEY,    -- hash of case, decider and decision: re-committing is a no-op
     case_id         text NOT NULL REFERENCES return_case(case_id),
     resolution      text NOT NULL,
     refund_amount   numeric(12,2) NOT NULL,
@@ -74,15 +87,27 @@ CREATE TABLE IF NOT EXISTS human_review (
 );
 
 -- Transactional outbox: written in the same transaction as the decision.
--- Only the relay (holder of the write keys) moves rows out of 'pending'.
+-- Only the relay (holder of the write keys) moves rows out of 'pending'. A row runs only when every
+-- earlier step of the same decision is finished; with the kill switch on, only human-approved
+-- decisions and compensations run. Rows stuck 'in_flight' for 2 minutes are reaped back to 'pending'.
 CREATE TABLE IF NOT EXISTS outbox (
-    idempotency_key  text PRIMARY KEY,
+    idempotency_key  text PRIMARY KEY,      -- sent to the external API, so a retried call is applied once
     case_id          text NOT NULL REFERENCES return_case(case_id),
     decision_id      text NOT NULL REFERENCES decision(decision_id),
-    step_no          smallint NOT NULL,     -- 1 disposition, 2 close return, 3 refund/credit (irreversible, last)
-    effect_type      text NOT NULL,         -- set_disposition | close_return | refund | store_credit | reopen_return | reset_disposition
+    step_no          smallint NOT NULL,
+        -- 1 set_disposition (warehouse)   2 close_return (store)
+        -- 3 refund or store_credit (payments; irreversible, so the last system change)
+        -- 4 notify_customer (outcome message; only after the money step; a failure here does not
+        --   undo the refund or block resolution)
+        -- 11+ compensations added by the saga after a permanent failure, undoing finished steps
+        --   in reverse (reset_disposition, reopen_return); a completed refund is never auto-reversed
+    effect_type      text NOT NULL,
+        -- set_disposition | close_return | refund | store_credit | notify_customer
+        -- | reset_disposition | reopen_return
     payload          jsonb NOT NULL,
-    status           text NOT NULL DEFAULT 'pending',  -- pending | in_flight | done | failed | compensated | cancelled
+    status           text NOT NULL DEFAULT 'pending',
+        -- pending | in_flight | done | failed (permanent error, or out of retries)
+        -- | compensated (an undo step that ran) | cancelled (skipped after a failure, or shadow mode)
     attempts         int NOT NULL DEFAULT 0,
     last_error       text,
     next_attempt_at  timestamptz NOT NULL DEFAULT now(),
@@ -94,7 +119,7 @@ CREATE INDEX IF NOT EXISTS outbox_pending_idx ON outbox (status, next_attempt_at
 -- Append-only audit log. The application role gets INSERT/SELECT only (see grants below).
 CREATE TABLE IF NOT EXISTS audit_log (
     seq      bigserial PRIMARY KEY,
-    case_id  text,
+    case_id  text,             -- no FK, so system-wide events can be logged too
     event    text NOT NULL,
     detail   jsonb,
     at       timestamptz NOT NULL DEFAULT now()
@@ -112,9 +137,11 @@ CREATE TRIGGER audit_log_no_update BEFORE UPDATE OR DELETE ON audit_log
 
 -- Per-order lease lock (R-09). A lease, not a session advisory lock, because a
 -- case can hold the order across a 14-day park or a 24 h human review.
+-- Taken with one INSERT ... ON CONFLICT that succeeds only if the lease expired or is already ours;
+-- released by the relay when the case resolves. Lease length: LOCK_LEASE_DAYS (16 = park timeout + margin).
 CREATE TABLE IF NOT EXISTS order_lock (
     order_id     text PRIMARY KEY,
-    case_id      text NOT NULL,
+    case_id      text NOT NULL,         -- no FK: the lock is taken before later rows exist; expiry cleans up
     acquired_at  timestamptz NOT NULL DEFAULT now(),
     expires_at   timestamptz NOT NULL
 );
@@ -154,7 +181,7 @@ CREATE INDEX IF NOT EXISTS case_profile_pending_idx ON case_profile (updated_at)
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'rg_app') THEN
-    CREATE ROLE rg_app LOGIN PASSWORD 'change-me';
+    CREATE ROLE rg_app LOGIN PASSWORD 'change-me';  -- placeholder: set a real secret before any deployment
   END IF;
 END $$;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO rg_app;

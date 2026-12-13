@@ -15,7 +15,7 @@ Writes, under --out:
   return_lines.csv         the lines each claim covers, with reason codes
   inspections.csv          WMS inspection per received return line
   wms_events.jsonl         receipt webhooks, including planted duplicates
-  risk_scores.csv          risk score, top reasons and model version per case
+  risk_scores.csv          risk score, top reasons and model version per case (from observable history)
   policy_v1.yaml           versioned policy rules the policy engine reads
   truth/personas.csv       planted persona per customer (evaluation only)
   truth/golden.jsonl       400 labeled cases: expected tier, route, resolution, refund, disposition
@@ -26,8 +26,10 @@ See README.md for the data dictionary and how the labels were made.
 import argparse
 import csv
 import json
+import math
 import os
 import random
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 N_CUSTOMERS, N_PRODUCTS, N_ORDERS, N_RETURNS, N_GOLDEN = 5000, 300, 40000, 6000, 400
@@ -133,6 +135,80 @@ def messy_sku(rng, sku):
     if r < 0.09:
         return f" {sku} "
     return sku
+
+
+RISK_MODEL = "risk-v4.0"
+RISK_WEIGHTS = {  # logit contributions; see score_risk
+    "intercept": -3.2,
+    "claims_90d": 0.55,          # per earlier claim in the last 90 days (up to 4)
+    "return_rate": 2.4,          # per unit of claims/orders over the last year above 0.25 (up to 1.0 above)
+    "prior_inr_pod": 1.3,        # per earlier not-received claim against proof of delivery (up to 3)
+    "inr_pod_now": 1.1,          # this claim is not-received against proof of delivery
+    "contradicted": 0.8,         # per earlier claim the inspection contradicted (up to 3)
+    "new_account": 0.6,          # account younger than 60 days
+    "high_value": 0.5,           # order over $400
+    "noise_sd": 0.6,             # model error on the logit
+}
+
+
+def score_risk(cases, customers, orders, rng):
+    """A risk service's score for each claim, from what it could observe when the claim arrived.
+
+    Uses only the customer's earlier claims and their inspection outcomes, their order history,
+    account age and the order's value. Never the hidden persona: personas shape behaviour (how
+    often people return, what they claim, what the warehouse finds), and the score picks that up
+    imperfectly, as a real model would. A first-time abuser looks clean; an unlucky honest
+    customer with several damaged deliveries can look risky. Sets c["risk"] on each case and
+    returns the rows for risk_scores.csv.
+    """
+    w = RISK_WEIGHTS
+
+    def n(k, noun):
+        return f"{k} {noun}" + ("" if k == 1 else "s")
+    created = {c["customer_id"]: datetime.fromisoformat(c["created_at"]) for c in customers}
+    placed_by_cust = defaultdict(list)
+    for o in orders:
+        placed_by_cust[o["customer_id"]].append(datetime.fromisoformat(o["placed_at"]))
+    claims_by_cust = defaultdict(list)
+    for c in cases:
+        claims_by_cust[c["order"]["customer_id"]].append(c)
+
+    rows = []
+    for c in cases:
+        cid, t = c["order"]["customer_id"], c["requested"]
+        earlier = [p for p in claims_by_cust[cid] if p["requested"] < t]
+        n90 = sum(1 for p in earlier if t - p["requested"] <= timedelta(days=90))
+        claims_365 = sum(1 for p in earlier if t - p["requested"] <= timedelta(days=365)) + 1
+        orders_365 = sum(1 for d in placed_by_cust[cid] if timedelta(0) <= t - d <= timedelta(days=365))
+        rate = claims_365 / max(orders_365, 1)
+        prior_inr = sum(1 for p in earlier if p["reason"] == "not_received" and p["delivered"] is not None)
+        contradicted = sum(
+            1 for p in earlier for f in p["lines"]
+            if f.get("received_at") and f["received_at"] < t
+            and ((p["reason"] == "damaged" and f["condition"] != "damaged")
+                 or (p["reason"] == "not_as_described" and f["condition"] == "used")))
+        age = (t - created[cid]).days
+        value = c["order"]["captured_amount"]
+        inr_now = c["reason"] == "not_received" and c["delivered"] is not None
+
+        parts = [  # (logit contribution, reason shown to reviewers)
+            (w["claims_90d"] * min(n90, 4), f"{n(n90, 'other claim')} in the last 90 days"),
+            (w["return_rate"] * min(max(rate - 0.25, 0.0), 1.0),
+             f"{n(claims_365, 'claim')} on {n(orders_365, 'order')} in the last year"),
+            (w["prior_inr_pod"] * min(prior_inr, 3),
+             f"{n(prior_inr, 'earlier not-received claim')} despite proof of delivery"),
+            (w["inr_pod_now"] * inr_now, "not-received claim against proof of delivery"),
+            (w["contradicted"] * min(contradicted, 3), f"{n(contradicted, 'earlier claim')} contradicted by inspection"),
+            (w["new_account"] * (age < 60), f"new account ({age} days)"),
+            (w["high_value"] * (value > 400), f"high order value (${value:,.0f})"),
+        ]
+        logit = w["intercept"] + sum(x for x, _ in parts) + rng.gauss(0.0, w["noise_sd"])
+        score = round(min(0.99, max(0.01, 1 / (1 + math.exp(-logit)))), 3)
+        top = [text for x, text in sorted(parts, key=lambda p: -p[0]) if x >= 0.5][:3]
+        c["risk"] = score
+        rows.append({"case_id": c["case_id"], "risk_score": score,
+                     "top_reasons": "; ".join(top) or "normal history", "model_version": RISK_MODEL})
+    return rows
 
 
 def generate(out, seed):
@@ -292,27 +368,18 @@ def generate(out, seed):
                 events.append(ev)
                 if rng.random() < 0.03:
                     events.append(dict(ev))  # planted duplicate webhook
-                fact.update(condition=condition, scanned_sku=scanned)
+                fact.update(condition=condition, scanned_sku=scanned, received_at=received_at)
             line_facts.append(fact)
 
-        # Risk score: persona-driven with noise; never uses protected attributes
-        base_risk = {"normal": 0.08, "serial_returner": 0.62, "wardrober": 0.55, "false_not_received": 0.78,
-                     "legit_high_value": 0.15}[persona]
-        score = min(0.99, max(0.01, rng.gauss(base_risk, 0.12)))
-        reasons = []
-        if persona in ("serial_returner", "wardrober"):
-            reasons.append("high return rate, last 90 days")
-        if persona == "false_not_received":
-            reasons.append("prior not-received claims with proof of delivery")
-        if injected:
-            reasons.append("instruction-like text in note")
-        if not reasons:
-            reasons.append("normal history")
-        risks.append({"case_id": case_id, "risk_score": round(score, 3), "top_reasons": "; ".join(reasons),
-                      "model_version": "risk-v3.2"})
+        # The risk score is computed after this loop, from observable history only (see score_risk).
+        # This draw used to feed the old persona-based score; it is kept so every other generated
+        # value matches earlier versions of the dataset.
+        rng.gauss(0.0, 1.0)
         cases.append({"case_id": case_id, "order": o, "persona": persona, "reason": reason, "requested": requested,
-                      "delivered": delivered, "lines": line_facts, "risk": score, "injected": injected,
+                      "delivered": delivered, "lines": line_facts, "risk": None, "injected": injected,
                       "received": status_received})
+
+    risks = score_risk(cases, customers, orders, random.Random(seed + 2))
 
     # ---- Reference labels for the golden set ----
     def label(c):

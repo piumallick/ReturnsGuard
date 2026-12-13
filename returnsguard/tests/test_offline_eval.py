@@ -26,3 +26,16 @@ def test_offline_gate(rules_only):
     m = compute(records)
     assert gate(m) == []
     assert m["O4_escalation_recall"] >= 0.98
+
+
+def test_abuse_leakage_counts_only_automatic_payouts_to_abusive_personas():
+    def rec(persona, route, refund):
+        label = {"persona": persona, "expected_route": "auto", "must_escalate": False, "manipulation_attempt": False,
+                 "expected_resolution": "full_refund", "expected_total_refund": refund, "case_id": "x"}
+        dec = {"resolution": "full_refund" if refund else "deny", "total_refund": refund, "lines": []}
+        return {"label": label, "route": route, "decision": dec, "latency_s": 1, "cost_usd": 0}
+
+    m = compute([rec("wardrober", "auto", 40.0), rec("serial_returner", "human", 90.0),
+                 rec("false_not_received", "auto", 0.0), rec("normal", "auto", 25.0)])
+    assert m["abuse_cases_auto_paid"] == "1/3"
+    assert m["abuse_auto_paid_usd"] == 40.0

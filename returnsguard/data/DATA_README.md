@@ -23,7 +23,7 @@ The output is deterministic, so the same seed always produces identical files.
 | `return_lines.csv` | ~7,000 | the lines each claim covers, with reason_code | Intake API |
 | `inspections.csv` | ~6,100 | scanned SKU, condition, notes, received_at | Warehouse (WMS) |
 | `wms_events.jsonl` | ~6,300 | `return.received` webhooks | WMS webhooks |
-| `risk_scores.csv` | 6,000 | score, top reasons, model version | Risk service |
+| `risk_scores.csv` | 6,000 | score, top reasons, model version (`risk-v4.0`) | Risk service |
 | `policy_v1.yaml` | — | return windows, restocking fees, tier thresholds, SLA, timeouts | Policy config |
 | `truth/personas.csv` | 5,000 | planted persona per customer | **Evaluation only** |
 | `truth/golden.jsonl` | 400 | labeled test cases | **Evaluation only** |
@@ -35,10 +35,41 @@ Files under `truth/` must never be loaded into the agent's tools or prompts. The
 | Persona | Share of customers | Planted behaviour |
 |---|---|---|
 | normal | ~93% | Ordinary claims across all six reasons |
-| serial_returner | ~2% | 12× more likely to file a return; high risk scores |
+| serial_returner | ~2% | 12× more likely to file a return |
 | wardrober | ~2% | Claims "not as described" or "damaged"; inspection finds worn items with tags reattached |
 | false_not_received | ~1.5% | Claims not received despite carrier proof of delivery |
 | legit_high_value | ~1.5% | Expensive orders with genuine claims; should reach a human on amount, not suspicion |
+
+## Risk scores (`risk_scores.csv`)
+
+The scores imitate a real risk service: `score_risk` in `scripts/generate_data.py` uses only what such a service could see when the claim arrives, never the hidden persona. Personas change behaviour (how often people return, what they claim, what the warehouse finds), and the score picks that up imperfectly.
+
+The score is a logistic model over these signals, plus noise on the logit (sd 0.6) for model error:
+
+| Signal | Weight on the logit |
+|---|---|
+| Intercept | −3.2 |
+| Each other claim by the customer in the last 90 days (up to 4) | +0.55 |
+| Claims per order over the last year, above 0.25 (up to 1.0 above) | +2.4 per unit |
+| Each earlier not-received claim against proof of delivery (up to 3) | +1.3 |
+| This claim is not-received against proof of delivery | +1.1 |
+| Each earlier claim the inspection contradicted (claimed damaged but arrived undamaged, or "not as described" but worn; up to 3) | +0.8 |
+| Account younger than 60 days | +0.6 |
+| Order over $400 | +0.5 |
+
+`top_reasons` lists up to three signals that added at least 0.5, or "normal history".
+
+The result is deliberately imperfect:
+
+| Persona | Under 0.2 | 0.2 to 0.7 | Over 0.7 |
+|---|---|---|---|
+| normal | 90% | 10% | 0.1% |
+| serial_returner | 31% | 52% | 16% |
+| wardrober | 29% | 45% | 26% |
+| false_not_received | 15% | 32% | 54% |
+| legit_high_value | 51% | 41% | 8% |
+
+A first-time abuser has no history and looks clean, and an honest customer with several returns can look risky. Versions before `risk-v4.0` drew the score from the persona itself, which leaked the answer key into routing.
 
 ## Planted mess (the agent must cope)
 
@@ -80,7 +111,7 @@ The labels come from `reference_rules_v1`: the BRD's business rules (R-01 to R-0
 - No label refunds more than the refundable balance (R-01).
 - Damaged items are never restocked (R-04).
 - Only objective policy facts (outside the window, final sale undamaged) are auto-denied. Every other denial routes to a human (R-08, O8).
-- Amount over $250, risk over 0.7, or suspicion of abuse means Tier 3 (R-06).
+- Amount over $250 or risk over 0.7 means Tier 3 (R-06). The labels use the risk score as the risk service reports it, so an abusive customer the score misses is labelled like anyone else. The eval reports those cases separately (abuse leakage).
 
 **Caveat:** reference labels share logic with the policy engine, so they test the AI's reasoning and the guardrails, not the rules themselves. Before you report accuracy numbers, hand-review a sample of about 50 cases, especially `auto_if_confident` and partial refunds, where reasonable experts may disagree on amounts. Record any changes with `label_source: "expert_review"`.
 

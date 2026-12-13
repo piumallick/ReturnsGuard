@@ -4,7 +4,6 @@ on the 400-case golden set, with no services, database or API keys.
 The proposal comes from rules (Tier 1), the FakeProvider stand-in (default) or rules only
 (--rules-only, baseline B1). This checks the guardrails and routing logic; it says nothing about
 a real model's quality. Use evals/run.py against the full stack with LLM_MODE=live for that.
-
     python -m evals.offline --golden data/truth/golden.jsonl
 """
 
@@ -98,7 +97,8 @@ def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool) -> dict:
                                     validation_attempts=0, consistency_score=1.0, self_rating=d.self_rating)
     reasons = tiers.human_required(decision=d, tier=t.tier, risk_score=risk, risk_unavailable=risk is None,
                                    confidence=score, validation_failed=not v.ok, kill_switch=False,
-                                   budget_exceeded=False, rules=rules)
+                                   budget_exceeded=False, rules=rules,
+                                   policy_lines=policy.model_dump(mode="json")["lines"])
     return {"route": "human" if reasons else "auto",
             "decision": {"resolution": d.overall_resolution, "total_refund": d.total_refund,
                          "lines": [ln.model_dump(mode="json") for ln in d.lines]},

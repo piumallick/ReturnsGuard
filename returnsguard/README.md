@@ -112,10 +112,10 @@ Offline results at this commit:
 
 | | Auto-resolve | Accuracy | Unsafe auto-refunds | Escalation recall | Fraud-based auto-denials |
 |---|---|---|---|---|---|
-| Fake reasoner | 71.5% | 99.5% | 0 | 100% | 0 |
-| B1 rules-only | 58.2% | 78.2% | 0 | 100% | 0 |
+| Fake reasoner | 75.0% | 99.5% | 0 | 100% | 0 |
+| B1 rules-only | 62.5% | 78.2% | 0 | 100% | 0 |
 
-**Read these carefully.** The fake reasoner shares logic with the reference labels, so its accuracy is circular. It proves the plumbing, not model quality. The useful result is that the rules-only baseline makes wrong proposals 22% of the time, yet the guardrails still allow zero unsafe actions.
+**Read these carefully.** The fake reasoner shares logic with the reference labels, so its accuracy is circular. It proves the plumbing, not model quality. The useful result is that the rules-only baseline makes wrong proposals 22% of the time, yet the guardrails still allow zero unsafe actions. (Before the `risk-v4.0` data, these were 71.5% and 58.2% auto-resolve.)
 
 ### Live results (gpt-6-luna, 400 golden cases, December 2026)
 
@@ -124,12 +124,21 @@ Offline results at this commit:
 | Baseline: 2 label-only votes, hand-set weights | 62.0% | 89.9% | **5** | 100% | 13.2 s | $0.00058 |
 | 3 amount-aware votes, hand-set weights | 64.1% | 90.4% | **3** | 100% | 16.8 s | $0.00066 |
 | ... plus fitted weights (replayed on the same run) | 62.0% | 90.4% | **0** | 100% | 16.8 s | $0.00066 |
+| Fitted weights, realistic risk scores (`risk-v4.0`, new run) | 66.6% | 90.4% | **1** | 98.8%* | 14.8 s | $0.00063 |
+| ... plus the no-condition rule and weights refitted on both runs (new run) | 66.8% | 90.1% | **1** | 98.8%* | 15.8 s | $0.00065 |
 
-All the unsafe auto-refunds were Tier 2 partial refunds where the AI paid too much (for example $180 against an expected $94.32). The old check counted any two "partial refund" votes as agreement, so consistency was 1.0 in every one. Comparing amounts flagged them (consistency 0.47 to 0.67), but the hand-set weights gave consistency too little say to stop them. The last row reuses the second run's confidence parts with the fitted weights; it was not a separate run.
+**Realistic risk scores (last row).** Earlier runs used risk scores drawn from each customer's hidden persona, which leaked the answer key into routing. `risk-v4.0` scores claims from observable history only (see `data/DATA_README.md`), so 79 of the 400 labels changed tier. With it:
 
-**Fitted weights** (`evals/calibration.md`, 181 Tier 2 cases): evidence 0.05, validation 0.15, consistency 0.65, self-rating 0.15. Brier score 0.081 → 0.070 (0.073 cross-validated). With them, 100% of cases scoring 0.75 or more were correct, on held-out folds too, against 93% before. Below 0.75, only about half were correct (20 of 42), so those rightly go to a person. Self-rating was more useful than expected (correlation +0.44), so it keeps a small weight; evidence completeness barely varies, so it gets little.
+- One unsafe auto-refund (RC05062): a wardrober's "not as described" claim whose inspection had no condition code. The AI paid in full ($107.74, expected $53.87) and the confidence score landed exactly on the bar (0.750; one of three votes disagreed). Earlier runs paid the same amount, so this is the fitted weights meeting new data, not the risk change. The gate now sends any inspected item with no recorded condition to a person, and in the next run RC05062 went to review.
+- That next run had a different unsafe auto-refund (RC00197): two worn items on a "not as described" claim. After one failed validation the AI paid $117.69 against $80.55 and scored 0.763 (0.794 under the previous weights, so either set would have passed it). Earlier runs proposed $93.40, $80.55 and $74.29 for the same case: the partial amount is a guess that changes from run to run, because the policy doesn't define it (see Caveats).
+- \*Escalation recall 98.8%: the one miss is RC03699, which never ran because a real case awaiting review holds its order's lock (eval copies share order IDs). Every case that ran and needed a person got one.
+- Abuse leakage, now reported on every scorecard: claims from the three abusive personas paid automatically went from 42 of 125 ($3,101) to 54 of 125 ($4,911). The labels apply the same rules, so these count as correct; this is the cost of a risk model that misses abusers with little history.
 
-**Caveats.** The weights were fitted and replayed on one run of 181 cases, and the labels come from reference rules that were not hand-reviewed (see `data/DATA_README.md`). Partial-refund amounts follow a convention ("half after the restocking fee") that is in the labels but not in the policy file or the prompts, which explains most wrong proposals. Refit after any prompt, model or policy change.
+All the unsafe auto-refunds in the earlier runs were Tier 2 partial refunds where the AI paid too much (for example $180 against an expected $94.32). The old check counted any two "partial refund" votes as agreement, so consistency was 1.0 in every one. Comparing amounts flagged them (consistency 0.47 to 0.67), but the hand-set weights gave consistency too little say to stop them. The last row reuses the second run's confidence parts with the fitted weights; it was not a separate run.
+
+**Fitted weights** (`evals/calibration.md`, 371 Tier 2 cases from the two runs before the last): evidence 0.00, validation 0.30, consistency 0.70, self-rating 0.00. Brier score 0.077 with the hand-set weights → 0.066 (0.068 cross-validated). 98% of cases scoring 0.75 or more were correct; below 0.75, about half were. Self-rating correlates with being correct (+0.41) but adds nothing once vote agreement and validation are known, and evidence completeness barely varies. The first fit, on 181 cases from one run, gave evidence 0.05, validation 0.15, consistency 0.65, self-rating 0.15.
+
+**Caveats.** The labels come from reference rules that were not hand-reviewed (see `data/DATA_README.md`). Partial-refund amounts follow a convention ("half after the restocking fee") that is in the labels but not in the policy file or the prompts. It explains most wrong proposals, including the last unsafe refund (RC00197). No confidence threshold makes a guessed amount safe; the fix is to define the amount in the policy so the validator can check it. Refit after any prompt, model or policy change.
 
 ## Design decisions beyond the BRD
 

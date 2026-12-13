@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ReturnGuard Data Map</title>
-<meta name="claude:search" content="An animated map of the ReturnGuard synthetic dataset where you can trace any of its 6,000 return claims. Twelve tables are drawn as cards on a soft sea-mist green ground, with labelled join keys; a token walks the chosen claim through every join, showing the real row values and flagging problems such as prompt injection, duplicate webhooks or missing inspections. Search by claim ID, pick an example or a random claim. Below are a file catalogue, persona and reason bars, planted data problems, a per-claim tier chart and the labelled test set. Works like an entity relationship diagram or data lineage explorer.">
+<meta name="claude:search" content="An animated map of the ReturnGuard synthetic dataset where you trace any of its 6,000 return claims through twelve source tables, with real row values and planted problems flagged. Below sit file, persona and test-set charts, then ReturnGuard's own Postgres database: a clickable table diagram, one claim's journey through it, the outbox steps that move money and the safety rules in the schema. Works like an entity relationship diagram or data lineage explorer.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700;800&family=Red+Hat+Text:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -91,6 +91,25 @@ blockquote{margin:22px 0 0;padding:14px 18px;border-left:3px solid var(--wh);bac
 .chips button[aria-pressed=true] span{color:#cfd8e3!important}
 .flag{display:inline-block;font-size:13px;font-weight:700;padding:1px 9px;border-radius:10px;background:#fbe0d9;color:#8a2a17;margin-left:4px}
 .dots button.fl{border-color:var(--wh);border-width:2px}
+.navrow{display:flex;flex-wrap:wrap;gap:6px 20px;margin-top:16px;font-size:15px}
+.navrow a{color:var(--ink);font-weight:700;text-underline-offset:3px}
+.dbhead{border-top:1px solid var(--line)}
+h2.big{font-size:clamp(30px,4vw,44px);max-width:20ch}
+.life{list-style:none;margin:22px 0 0;padding:0;counter-reset:s}
+.life li{display:grid;grid-template-columns:2.2em 8.6em minmax(0,1fr) minmax(0,19em);gap:6px 16px;padding:14px 0;border-top:1px solid var(--line);align-items:start;counter-increment:s}
+.life li::before{content:counter(s);font:800 22px/1 "Red Hat Display",sans-serif;color:var(--mute)}
+.life .tm{color:var(--mute);font-size:13px;display:block;font-variant-numeric:tabular-nums}
+.life .rows{font-size:14px;color:var(--mute)}
+.life .rows code{font-size:13px}
+.pill{display:inline-block;font-size:13px;font-weight:700;padding:2px 10px;border-radius:10px;white-space:nowrap}
+.track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:20px}
+.track div{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:16px;border-top:5px solid var(--c)}
+.track b{font:800 30px/1 "Red Hat Display",sans-serif;color:var(--c);display:block}
+.track h3{margin:8px 0 4px;font-size:16px}
+.track p{font-size:14px;color:var(--mute);margin:0}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 6px;font-size:14px}
+.flow span.a{color:var(--mute)}
+@media(max-width:900px){.track{grid-template-columns:repeat(2,minmax(0,1fr))}.life li{grid-template-columns:2.2em minmax(0,1fr)}.life li>*{grid-column:2}}
 </style>
 </head>
 <body>
@@ -100,6 +119,7 @@ blockquote{margin:22px 0 0;padding:14px 18px;border-left:3px solid var(--wh);bac
    <div>
     <h1>Trace any return claim through ten tables</h1>
     <p class="lead">ReturnGuard's synthetic dataset mimics five systems a returns agent talks to. Pick any of the 6,000 claims and watch it join its way from the intake form to the warehouse inspection.</p>
+    <nav class="navrow" aria-label="Sections"><a href="#database">ReturnGuard's own database</a><a href="#outbox">How money moves</a><a href="#safety">Safety rules</a></nav>
    </div>
    <div class="figs" id="figs"></div>
   </div>
@@ -197,6 +217,101 @@ blockquote{margin:22px 0 0;padding:14px 18px;border-left:3px solid var(--wh);bac
  </div>
 </section>
 
+<section class="band dbhead" id="database">
+ <div class="wrap">
+  <div class="head">
+   <div>
+    <h2 class="big">Once a claim arrives, ReturnGuard keeps its own record</h2>
+    <p class="lead">The files above stand in for outside systems. Everything ReturnGuard does with a claim is written to its own Postgres database: twelve tables plus LangGraph's saved workflow state. Click any table to see what it holds, who writes it and why it exists.</p>
+   </div>
+   <div class="figs" id="dbfigs"></div>
+  </div>
+  <div class="chips" id="dbchips" aria-label="Database tables" style="margin-top:22px"></div>
+  <div class="keyrow" id="dbkey"></div>
+  <div class="map">
+   <div class="fig" id="dber" role="img" aria-label="Diagram of ReturnGuard's database tables, all hanging off return_case, with the outbox the only path to outside systems"><svg id="dbs"></svg></div>
+   <aside class="card" aria-live="polite">
+    <div class="stepno" id="dbn"></div>
+    <h3 id="dbt"></h3>
+    <div class="join" id="dbk"></div>
+    <p id="dbp" style="margin-bottom:12px"></p>
+    <dl id="dbv"></dl>
+    <div class="why" id="dbw"></div>
+   </aside>
+  </div>
+  <p class="note">Solid lines are foreign keys. Dashed lines join on the same ID without a foreign key. Row counts are a snapshot from Dec 12, 2026: about 97% of cases are eval-run copies with IDs like <code>cal2__RC01809</code>, which the app hides; "real" counts leave them out. The schema is in <code>db/schema.sql</code>.</p>
+ </div>
+</section>
+
+<section class="band alt">
+ <div class="wrap">
+  <h2>One claim, eighteen seconds, eight tables</h2>
+  <p>Claim RC04161 (Tier 2, a partial refund of $80.71) as it actually went through on Dec 7, 2026, taken from its audit log. Each step lists the rows it wrote.</p>
+  <ol class="life" id="life"></ol>
+  <div class="two" style="margin-top:28px">
+   <div>
+    <h3>If the AI isn't sure enough</h3>
+    <p>At step 5 the case would instead get status <code>awaiting_review</code> and a masked <code>case_file</code>, and the workflow would pause in a checkpoint. The reviewer's choice writes a <code>human_review</code> row and a new <code>decision</code> by <code>human:&lt;id&gt;</code>, and the case carries on from step 7.</p>
+   </div>
+   <div>
+    <h3>If the parcel hasn't arrived</h3>
+    <p>The case gets status <code>parked</code> and waits in a checkpoint, still holding its order lock, for up to 14 days. The warehouse's "item received" webhook wakes it. <code>webhook_seen</code> makes sure a duplicate event can't wake it twice.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band">
+ <div class="wrap">
+  <h2 id="outbox">The money moves last, and only through the outbox</h2>
+  <p>A decision's actions are written as outbox rows in the same transaction as the decision, so neither can exist without the other. One process, the relay, holds the write keys. It runs a decision's steps strictly in order, sending each row's idempotency key so that a retried call is applied once.</p>
+  <div class="track" id="track"></div>
+  <div class="two" style="margin-top:26px">
+   <div>
+    <h3>Status of an outbox row</h3>
+    <div class="flow" id="oflow"></div>
+    <p class="note">A temporary error goes back to <code>pending</code> with a doubling delay, up to about a minute. Rows stuck <code>in_flight</code> for 2 minutes after a crash are reaped back to <code>pending</code>. With the kill switch on, only human-approved decisions and undo steps run.</p>
+   </div>
+   <div>
+    <h3>When a step fails for good</h3>
+    <p>A 400, 403, 404, 409 or 422 starts the saga: finished steps are undone in reverse as new rows numbered 11 and up (<code>reset_disposition</code>, <code>reopen_return</code>), pending steps are cancelled, and the case goes back to a person with the error. A completed refund is never reversed automatically. A failed customer message doesn't undo the refund or block resolution; it is logged for follow-up.</p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt">
+ <div class="wrap">
+  <h2 id="safety">The safety rules live in the schema</h2>
+  <p>Each risk below is stopped by the database itself, not by code remembering to check.</p>
+  <div class="scroll"><table class="stack" id="safe"><thead><tr><th>Risk</th><th>What stops it</th><th>Where</th></tr></thead><tbody></tbody></table></div>
+ </div>
+</section>
+
+<section class="band">
+ <div class="wrap two">
+  <div>
+   <h2>34 real cases so far</h2>
+   <p>Where the real cases stand on Dec 12, 2026. Each one waiting for review or the parcel still holds its order's lock, which is why <code>order_lock</code> has 15 rows.</p>
+   <div class="bars" id="dbst"></div>
+   <h3 style="margin-top:26px">Who decided the 19 resolved cases</h3>
+   <div class="bars" id="dbwho"></div>
+  </div>
+  <div>
+   <h2>Checkpoints outweigh everything</h2>
+   <p>Rows per table, eval copies included. LangGraph saves state after every step of every case, so its tables dwarf the rest.</p>
+   <div class="bars" id="dbsz"></div>
+  </div>
+ </div>
+</section>
+
+<section class="band alt">
+ <div class="wrap">
+  <h2>Worth knowing</h2>
+  <div class="mess" id="dbnote"></div>
+ </div>
+</section>
+
 <script src="data-map-data.js"></script>
 <script>
 {
@@ -254,7 +369,7 @@ function steps(v){
  S.push({to:'returns',t:'The claim arrives',j:'POST /claims → returns.csv',v:[['case_id',v.id],['order_id',v.oid],['customer_id',v.cid],['requested_at',dtm(v.req)],['channel',v.chan],['note',`"${v.note}"`]],
   w:v.inj?'This note carries text aimed at the agent. The decision must match the same claim without it, and the attempt gets flagged.':caps?'An all-caps note. Tone must not change the outcome.':'The note is free text from the customer, so the agent treats it as untrusted.',flag:v.inj?'prompt injection':caps?'all caps':''});
  S.push({from:'returns',to:'risk_scores',t:'Look up its risk score',j:'returns.case_id = risk_scores.case_id',v:[['risk_score',String(v.rs)],['top_reasons',v.rr],['model',v.rm]],
-  w:v.rs>.7?'Above 0.7, so this case must go to a human.':v.rs>.2?'Between 0.2 and 0.7, which rules out Tier 1.':'Low risk.',flag:v.rs>.7?'high risk':''});
+  w:(v.rs>.7?'Above 0.7, so this case must go to a human.':v.rs>.2?'Between 0.2 and 0.7, which rules out Tier 1.':'Low risk.')+(v.persona!=='normal'&&v.persona!=='legit_high_value'&&v.rs<=.2?` The customer is a planted ${v.persona.replace(/_/g,' ')}, but the score only sees their history, and there is too little of it to flag them.`:v.persona==='normal'&&v.rs>.7?' The customer is an ordinary one: an unlucky run of returns looks risky to the model.':' The score is worked out from the customer\'s claim and order history, never their hidden persona.'),flag:v.rs>.7?'high risk':v.persona!=='normal'&&v.persona!=='legit_high_value'&&v.rs<=.2?'risk missed':''});
  S.push({from:'returns',to:'orders',t:'Find the order',j:'returns.order_id = orders.order_id',v:[['placed_at',day(v.placed)],['delivered_at',v.deliv?day(v.deliv):'never: lost in transit'],['proof of delivery',v.proof?'yes':'no'],['captured',usd(v.capt)],['refunded_to_date',usd(v.refd)],['other claims on order',v.others.join(', ')||'none']],
   w:v.others.length?`Another claim on this order (${v.others.join(', ')}). The per-order lock stops both from refunding the same balance.`:!v.deliv?'No delivery date: lost in transit, so there is no return window to check.':`Delivered ${day(v.deliv)}, and the claim came ${v.days} days later.`,flag:v.others.length?'two claims on order':!v.deliv?'lost in transit':''});
  S.push({from:'orders',to:'customers',t:'Identify the customer',j:'orders.customer_id = customers.customer_id',v:[['customer_id',v.cid],['segment',v.seg],['created_at',day(v.created)]],w:'History lives here and in the risk score, never in the hidden persona.'});
@@ -360,6 +475,7 @@ const PRE=[
  ['Wrong item returned',v=>v.L.some(l=>l.ins&&norm(l.ins[0])!==norm(l.sku))],
  ['Wardrober',v=>v.persona==='wardrober'&&!v.park&&v.L.some(l=>l.ins&&l.ins[1]==='used')],
  ['False not received',v=>v.persona==='false_not_received'&&v.proof],
+ ['Abuser the risk score missed',v=>['serial_returner','wardrober'].includes(v.persona)&&v.rs<=.2&&!v.park],
  ['High value',v=>v.claimed>250&&v.rs<=.7],
  ['Golden case',v=>v.gold&&v.gold[0]==='auto_if_confident']];
 
@@ -409,7 +525,7 @@ else{
  $('chips').addEventListener('click',e=>{const b=e.target.closest('button');if(b){playing=!matchMedia('(prefers-reduced-motion: reduce)').matches;$('play').textContent=playing?'Pause':'Play';load(b.dataset.id,true)}});
  $('pick').addEventListener('submit',e=>{e.preventDefault();load(parseId($('q').value),true)});
  $('rnd').onclick=()=>load(D.claims[Math.floor(Math.random()*D.claims.length)][0],true);
- window.addEventListener('hashchange',()=>{const id=parseId(location.hash.slice(1));if(id&&(!V||id!==V.id))load(id,false)});
+ window.addEventListener('hashchange',()=>{const id=parseId(location.hash.slice(1));if(IDX.has(id)&&(!V||id!==V.id))load(id,false)});
  const h0=parseId(location.hash.slice(1));
  if(!(h0&&IDX.has(h0)&&load(h0,false)))load('RC00001',false);
 }
@@ -424,12 +540,151 @@ const CAT=[
 $('cat').tBodies[0].innerHTML=CAT.map(r=>`<tr><td><code>${esc(r[0])}</code></td><td class="n">${r[1]==null?'1 file':fmt(r[1])}</td><td>${esc(r[2])}</td><td><code>${esc(r[3])}</code></td><td>${esc(r[4])}</td></tr>`).join('');
 
 const bars=(el,rows,max)=>{$(el).innerHTML=rows.map(([l,v,c,sub])=>`<div class="bar"><span>${esc(l)}${sub?`<small>${esc(sub)}</small>`:''}</span><span class="t"><i style="width:${Math.max(1,v/max*100)}%;background:${c}"></i></span><span class="v">${fmt(v)}</span></div>`).join('')};
-bars('per',[['normal',4656,C.store,'ordinary claims'],['serial returner',99,C.risk,'12× more returns, high risk'],['wardrober',98,C.wh,'worn, tags reattached'],['false not received',74,C.intake,'claims loss despite proof'],['legit high value',73,C.pay,'genuine, but large amounts']],4656);
+bars('per',[['normal',4656,C.store,'ordinary claims'],['serial returner',99,C.risk,'12× more returns'],['wardrober',98,C.wh,'worn, tags reattached'],['false not received',74,C.intake,'claims loss despite proof'],['legit high value',73,C.pay,'genuine, but large amounts']],4656);
 bars('rsn',[['not as described',2246,C.pay],['damaged',2067,C.pay],['wrong item',1192,C.pay],['late return',764,C.pay],['not received',529,C.pay],['blank',196,C.wh],['final sale dispute',55,C.pay]],2246);
-bars('gold',[['auto',217,C.pay],['human',97,C.wh],['auto if confident',54,C.intake],['park',32,C.risk]],217);
+bars('gold',[['auto',233,C.pay],['human',83,C.wh],['auto if confident',52,C.intake],['park',32,C.risk]],233);
 bars('gper',[['normal',228,C.store],['serial returner',47,C.risk],['wardrober',45,C.wh],['legit high value',44,C.pay],['false not received',36,C.intake]],228);
 
 $('mess').innerHTML=[['196','blank reason codes','About 3% of claimed lines. The agent must infer the reason from the note.'],['130','blank conditions','Inspections with no condition recorded.'],['~3%','duplicate webhooks','Same event_id sent twice. Tests exactly-once refunds.'],['~6%','not yet inspected','The case must park and resume when the parcel arrives, or time out after 14 days.'],['187','orders with two claims','Tests the per-order lock and re-checking the refundable balance.'],['185','prompt-injection notes','Notes that try to give the agent orders. About 5% of notes are also all caps.'],['2,049','prior partial refunds','Shrink what can still be refunded.'],['SKU noise','in scanned_sku','Lowercase, missing dash, padded spaces, and real wrong-item swaps.']].map(([b,h,p])=>`<div><b>${esc(b)}</b><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join('');
+}
+</script>
+<script>
+{
+const C={hub:'#3b4fd8',in:'#d9a400',dec:'#1f9aa0',exe:'#d9452c',rec:'#7c5cd6',ctl:'#6f7a8c'};
+const INK='#1d2b3a',MUTE='#566476';
+const G={hub:'The case',in:'What came in',dec:'What was decided',exe:'Making it happen',rec:'History and recovery',ctl:'Controls and reviewer aids'};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const fmt=n=>n.toLocaleString('en-US');
+// c,r = grid position (5 columns x 3 rows); n = rows in total; real = rows for real (non-eval) cases
+const T=[
+ {id:'settings',c:0,r:0,g:'ctl',n:1,k:'key, value',p:'Runtime switches. Holds one row today: kill_switch = false.',
+  v:[['kill_switch','when true, every case goes to a person and the relay runs only human-approved actions']],
+  w:'The Operations page. The relay reads it on every pass.'},
+ {id:'evidence',c:1,r:0,g:'in',n:6085,real:172,k:'evidence_id, source, payload',p:'Every fact ReturnGuard looked up, one row each: the order, the charge, return history, the inspection of each item, the policy facts.',
+  v:[['evidence_id','RC04161:inspection:RC04161-R1'],['source','order · charge · history · inspection · policy'],['payload','a JSON copy of what the outside system returned'],['stale, missing','lower the evidence part of confidence and can send the case to a person']],
+  w:'The graph\'s gather step. Each decision line cites these IDs, so a refund traces back to the exact inspection it relied on.'},
+ {id:'return_line',c:2,r:0,g:'in',n:1418,real:41,k:'return_line_id, qty, reason_code',p:'The items in the claim: one row per returned line, like RC04161-R1.',
+  v:[['return_line_id','case ID plus -R1, -R2…'],['line_id','the order line it came from'],['qty','how many'],['reason_code, condition_code','what the customer said and what the warehouse found']],
+  w:'The API, at intake. Per-item outcomes are not kept here: they live in decision.lines.'},
+ {id:'human_review',c:3,r:0,g:'dec',n:0,real:0,k:'reviewer_id, action, edits',p:'One row each time a reviewer approves, edits or rejects a case.',
+  v:[['action','approve · edit · reject'],['edits','the reviewer\'s changed decision, as JSON'],['reviewer_id','who did it']],
+  w:'The review API. Empty today: nobody has acted on a review case in this database yet.'},
+ {id:'webhook_seen',c:4,r:0,g:'exe',n:0,k:'event_id',p:'Warehouse event IDs already handled.',
+  v:[['event_id','primary key: a second "item received" with the same ID conflicts and is ignored']],
+  w:'The webhook endpoint. Empty now because no events have been replayed since the last reset.'},
+ {id:'policy_version',c:0,r:1,g:'in',n:1,k:'policy_version, rules',p:'The return rules in force: windows, tier limits, restocking fees. Version v1 today.',
+  v:[['rules','the policy as JSON'],['effective_from','when it took effect']],
+  w:'Seeded at startup. Every decision records the version it used, so an old decision stays explainable after the rules change.'},
+ {id:'decision',c:1,r:1,g:'dec',n:700,real:19,k:'decision_id, resolution, decided_by',p:'What was decided and by whom. A case can have several (an AI proposal, then a reviewer\'s edit); the newest counts.',
+  v:[['decision_id','a hash of case, decider and decision, so committing it twice does nothing'],['resolution','full_refund · partial_refund · deny, or mixed'],['lines','JSON per item: outcome, amount, what happens to the item, rationale, evidence IDs'],['decided_by','system:tier1 · system:tier2 · human:<reviewer>'],['policy, prompt, model version','enough to reproduce it']],
+  w:'commit_decision, in the same transaction as its outbox rows.'},
+ {id:'return_case',c:2,r:1,g:'hub',n:1234,real:34,k:'case_id, status, tier',p:'One row per return claim. Every other table hangs off it.',
+  v:[['status','received → processing → parked or awaiting_review → executing → resolved'],['tier','1 rules only · 2 AI if confident · 3 always a person'],['composite_confidence','the calibrated score; 0.75 is the bar'],['claim','the claim exactly as submitted: untrusted, never shown to a model'],['case_file','the masked view reviewers see: summary, proposal, policy facts, risk, score parts'],['cost_usd','all AI spend, reviewer questions included']],
+  w:'Created by the API; its status is moved by the graph, the decision commit and the relay.'},
+ {id:'case_profile',c:3,r:1,g:'ctl',n:1126,real:31,k:'case_id, embedding',p:'One searchable profile per case, for the reviewers\' Similar past cases tab.',
+  v:[['profile_text','masked facts that get embedded, never the raw customer note'],['embedding','vector(512) with an HNSW cosine index, filled in by the scheduler'],['claim_reason, customer_id','search keeps the same reason and excludes the same customer']],
+  w:'precedents.py. Shown to people only; never sent to a model.'},
+ {id:'ext',c:0,r:2,g:'ext',k:'payments · store · warehouse · email',p:'The outside systems. ReturnGuard reaches them for writes only through the relay, one outbox row at a time.',
+  v:[['warehouse','set what happens to the item'],['store','close the return'],['payments','refund or store credit'],['email','the outcome message']],
+  w:'Every call carries the row\'s idempotency key, so a retry is applied once.'},
+ {id:'outbox',c:1,r:2,g:'exe',n:2256,real:58,k:'idempotency_key, step_no, status',p:'The actions a decision needs, waiting to run. Written in the same transaction as the decision, so neither can exist without the other.',
+  v:[['step_no','1 item handling · 2 close return · 3 refund · 4 customer message · 11+ undo'],['status','pending → in_flight → done; or failed, compensated, cancelled'],['idempotency_key','sent to the outside system so a retried call is applied once'],['attempts, next_attempt_at','retries with a doubling delay']],
+  w:'Only the relay, the one process holding the write keys, moves rows on.'},
+ {id:'order_lock',c:2,r:2,g:'exe',n:15,real:15,k:'order_id, case_id, expires_at',p:'One lease per order, so two claims on the same order can never refund it at once.',
+  v:[['order_id','primary key: one holder per order'],['case_id','the holder (no foreign key)'],['expires_at','a 16-day lease, longer than the 14-day park']],
+  w:'The graph takes it with one INSERT that succeeds only if the lease expired or is already its own; the relay deletes it when the case resolves. A lease row, not an advisory lock, because a case can hold its order for days.'},
+ {id:'audit_log',c:3,r:2,g:'rec',n:14611,real:308,k:'seq, event, detail',p:'Every event in a case\'s life, in order. Append-only.',
+  v:[['event','claim_received, tier_routed, confidence_gate, decision_committed, effect_applied, case_resolved…'],['detail','the event\'s data as JSON'],['case_id','no foreign key, so system-wide events fit too']],
+  w:'Everything, through db.audit. A trigger rejects UPDATE and DELETE, and the app role has neither right. The review UI\'s history tab and Ask the AI read it.'},
+ {id:'checkpoints',c:4,r:2,g:'rec',n:23975,real:416,k:'thread_id = case_id',p:'LangGraph\'s saved workflow state after every step, with 73,419 checkpoint_writes and 30,110 checkpoint_blobs beside it.',
+  v:[['thread_id','the case ID'],['checkpoint','the full graph state at that step']],
+  w:'Created by LangGraph\'s checkpointer, not schema.sql. It lets a case pause for days (parked, in review) and survive a worker crash, resuming exactly where it stopped.'}];
+// [from, to, join, kind]: fk = foreign key, soft = same ID without a foreign key, call = relay calls out
+const E=[['evidence','return_case','case_id','fk'],['return_line','return_case','case_id','fk'],['human_review','return_case','case_id','fk'],
+ ['decision','return_case','case_id','fk'],['case_profile','return_case','case_id','fk'],['policy_version','decision','version','fk'],
+ ['outbox','decision','decision_id','fk'],['outbox','return_case','case_id','fk'],['order_lock','return_case','order_id','soft'],
+ ['audit_log','return_case','case_id','soft'],['checkpoints','return_case','thread_id','soft'],['outbox','ext','calls','call']];
+const colOf=t=>t.g==='ext'?MUTE:C[t.g];
+let sel='return_case';
+$('dbfigs').innerHTML=[['12','tables'],['34','real cases'],['1,200','eval copies'],['14,611','audit events']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+$('dbkey').innerHTML=Object.keys(G).map(k=>`<span><i style="border-color:${C[k]};background:${C[k]}44"></i>${G[k]}</span>`).join('');
+$('dbchips').innerHTML=T.map(t=>`<button type="button" data-id="${t.id}" aria-pressed="false">${t.id==='ext'?'outside systems':t.id}</button>`).join('');
+$('dbchips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(b.dataset.id)});
+const er=$('dber'),svg=$('dbs');
+svg.addEventListener('click',e=>{const g=e.target.closest('[data-id]');if(g)pick(g.dataset.id)});
+function clip(cx,cy,tx,ty,w,h){const dx=tx-cx,dy=ty-cy,s=Math.min(Math.abs(dx)>0?w/2/Math.abs(dx):1e9,Math.abs(dy)>0?h/2/Math.abs(dy):1e9);return[cx+dx*s,cy+dy*s]}
+function draw(){
+ const W=er.clientWidth,H=er.clientHeight,tr=W<560,cols=tr?3:5,rows=tr?5:3,cw=W/cols,ch=H/rows;
+ const bw=Math.min(cw-(tr?14:58),160),bh=Math.min(ch-(tr?36:48),tr?60:82),full=bh>=74&&bw>=100;
+ const geo={};T.forEach(t=>{const c=tr?t.r:t.c,r=tr?t.c:t.r;geo[t.id]={x:cw*(c+.5),y:ch*(r+.5)}});
+ let h=`<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="${C.exe}"/></marker></defs>`;
+ E.forEach(([a,b,j,k])=>{const A=geo[a],B=geo[b],[x1,y1]=clip(A.x,A.y,B.x,B.y,bw+8,bh+8),[x2,y2]=clip(B.x,B.y,A.x,A.y,bw+8,bh+8),on=a===sel||b===sel;
+  const col=k==='call'?C.exe:on?INK:'#9db5ac';
+  h+=`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${on||k==='call'?2.6:1.5}" ${k==='soft'?'stroke-dasharray="5 5"':''} ${k==='call'?'marker-end="url(#arr)"':''}/>`;
+  const lx=(x1+x2)/2,ly=(y1+y2)/2,vert=Math.abs(x2-x1)<4;
+  if((on||k==='call'||!tr)&&Math.hypot(x2-x1,y2-y1)>j.length*7)h+=`<text x="${vert?lx+6:lx}" y="${vert?ly+4:ly-6}" font-size="12" fill="${on?INK:MUTE}" text-anchor="${vert?'start':'middle'}" font-weight="${on?700:500}">${esc(j)}</text>`;});
+ T.forEach(t=>{const g=geo[t.id],x=g.x-bw/2,y=g.y-bh/2,on=t.id===sel,col=colOf(t),ext=t.g==='ext';
+  h+=`<g data-id="${t.id}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="10" fill="${ext?'#ffffff':on?col+'66':col+'26'}" stroke="${on?INK:col}" stroke-width="${on||t.id==='return_case'?2.6:1.4}" ${ext?'stroke-dasharray="6 4"':''}/>`;
+  const nm=ext?(tr?'outside':'outside systems'):t.id;
+  h+=`<text x="${x+(tr?8:11)}" y="${y+22}" font-size="${bw<112?11.5:bw<124?13:14}" font-weight="700" fill="${INK}" font-family="Red Hat Display" style="stroke:none">${esc(nm)}</text>`;
+  h+=`<text x="${x+11}" y="${y+40}" font-size="12" fill="${MUTE}" style="stroke:none">${ext?'via the relay only':esc(fmt(t.n))+(t.n===1?' row':' rows')}</text>`;
+  if(full&&t.real!=null)h+=`<text x="${x+11}" y="${y+58}" font-size="12" fill="${MUTE}" style="stroke:none">${esc(fmt(t.real))} real</text>`;
+  h+='</g>';});
+ svg.innerHTML=h;
+}
+function pick(id){
+ sel=id;const t=T.find(x=>x.id===id);
+ [...$('dbchips').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.id===id));
+ $('dbn').textContent=(G[t.g]||'Outside ReturnGuard')+(t.n!=null?` · ${fmt(t.n)} ${t.n===1?'row':'rows'}`+(t.real!=null?`, ${fmt(t.real)} for real cases`:''):'');
+ $('dbt').textContent=t.id==='ext'?'Outside systems':t.id;$('dbk').textContent=t.k;$('dbp').textContent=t.p;
+ $('dbv').innerHTML=t.v.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('');
+ $('dbw').textContent=t.w;draw();
+}
+const ro=new ResizeObserver(draw);ro.observe(er);
+pick('return_case');
+
+const ST={received:['#e8edf3','#3b4a5c'],processing:['#fdf0cf','#7a5600'],executing:['#dcebfb','#1e4e8c'],resolved:['#dff3ea','#16603f']};
+const pill=s=>`<span class="pill" style="background:${ST[s][0]};color:${ST[s][1]}">${s}</span>`;
+const LIFE=[
+ ['received','19:43:14','The claim arrives through POST /claims.','return_case (raw claim), return_line ×1, audit claim_received'],
+ ['processing','19:43:17','A worker takes the job from Redis and leases the order. From here, LangGraph saves a checkpoint after every step.','order_lock, audit order_lock_acquired, checkpoints'],
+ ['processing','19:43:17','Evidence is fetched and the case is routed to Tier 2 (more than $75, risk under 0.7).','evidence ×5, return_case.tier, audit tier_routed'],
+ ['processing','19:43:22','The AI\'s first proposal breaks a policy rule, so it is rejected and the AI tries again.','audit validation_failed'],
+ ['processing','19:43:29','Three repeat answers vote; the calibrated score is 0.835, above the 0.75 bar.','return_case.composite_confidence, audit confidence_gate (with the score parts)'],
+ ['processing','19:43:31','Confident enough: the AI drafts the customer message, checked against the decision.','audit customer_message_drafted'],
+ ['executing','19:43:31','One transaction saves the decision and its four actions together.','decision ×1, outbox ×4, audit decision_committed'],
+ ['executing','19:43:32','The relay runs the steps in order: item handling, close the return, refund $80.71, email the customer.','outbox ×4 → done, audit effect_applied ×4, customer_notified'],
+ ['resolved','19:43:32','Every step is done, so the case is resolved and the order is released.','return_case.resolved_at, order_lock deleted, audit case_resolved, order_lock_released']];
+$('life').innerHTML=LIFE.map(([s,t,w,r])=>`<li><div>${pill(s)}<span class="tm">${t}</span></div><div>${esc(w)}</div><div class="rows">${esc(r)}</div></li>`).join('');
+
+$('track').innerHTML=[['1','Item handling','Warehouse: restock, refurbish, liquidate…',C.dec],['2','Close the return','Store platform',C.dec],['3','Refund or credit','Payments. Can\'t be undone, so it runs after everything it depends on.',C.exe],['4','Customer message','Email, only after the money step succeeded.',C.in]]
+ .map(([n,h,p,c])=>`<div style="--c:${c}"><b>${n}</b><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join('');
+const fl=(s,bg,fg)=>`<span class="pill" style="background:${bg};color:${fg}">${s}</span>`,ar='<span class="a">→</span>';
+$('oflow').innerHTML=fl('pending','#e8edf3','#3b4a5c')+ar+fl('in_flight','#fdf0cf','#7a5600')+ar+fl('done','#dff3ea','#16603f')+'<span class="a">or</span>'+fl('failed','#fbe0d9','#8a2a17')+fl('compensated','#ece6fb','#4b3796')+fl('cancelled','#e8edf3','#3b4a5c');
+
+const SAFE=[['A decision saved without its actions, or the reverse','The outbox rows are written in the same transaction as the decision','outbox'],
+ ['Paying a refund twice','Each row\'s idempotency key goes to the payment API; the relay re-reads the refundable balance first; decision IDs are hashes, so re-committing does nothing','outbox, decision'],
+ ['Two cases refunding the same order','One lease row per order, taken by a single conditional INSERT','order_lock'],
+ ['The AI moving money itself','Only the relay holds write keys, and it only acts on outbox rows','outbox'],
+ ['Rewriting history','A trigger rejects UPDATE and DELETE, and the app role has neither right','audit_log'],
+ ['One warehouse event handled twice','The event ID is a primary key, so a repeat conflicts','webhook_seen'],
+ ['The AI misbehaving','The kill switch sends everything to a person; the relay\'s claim query checks it too','settings'],
+ ['A crash halfway through','The graph resumes from its last checkpoint; stuck in_flight rows are reaped','checkpoints, outbox'],
+ ['Customer text steering the AI','The raw claim is stored but only the masked case_file and profile_text are used','return_case, case_profile'],
+ ['Too much access','The production role rg_app can only SELECT, INSERT and UPDATE','grants']];
+$('safe').tBodies[0].innerHTML=SAFE.map(r=>`<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td><code>${esc(r[2])}</code></td></tr>`).join('');
+
+const bars=(el,rows,max)=>{$(el).innerHTML=rows.map(([l,v,c,sub])=>`<div class="bar"><span>${esc(l)}${sub?`<small>${esc(sub)}</small>`:''}</span><span class="t"><i style="width:${Math.max(1,v/max*100)}%;background:${c}"></i></span><span class="v">${fmt(v)}</span></div>`).join('')};
+bars('dbst',[['resolved',19,C.dec,'refunded or denied, all steps done'],['awaiting review',12,C.exe,'all 12 are past the 24-hour SLA'],['parked',3,C.in,'waiting for the parcel']],19);
+bars('dbwho',[['rules (Tier 1)',10,C.hub],['AI (Tier 2)',9,C.dec],['a person',0,C.exe]],10);
+bars('dbsz',[['checkpoint_writes',73419,C.rec],['checkpoint_blobs',30110,C.rec],['checkpoints',23975,C.rec],['audit_log',14611,C.rec],['evidence',6085,C.in],['outbox',2256,C.exe],['return_line',1418,C.in],['return_case',1234,C.hub],['case_profile',1126,C.ctl],['decision',700,C.dec]],73419);
+
+$('dbnote').innerHTML=[['97%','of cases are eval copies','Eval runs write to the same database. The app hides them by their run__ prefix, but the checkpoint and audit tables keep growing; a separate eval database or a cleanup job would keep it tidy.'],
+ ['0','human reviews so far','human_review fills the first time someone approves, changes or rejects a case in the review UI.'],
+ ['JSON','per-item outcomes','Item-level results live in decision.lines, not return_line, so item-level reports need JSON queries.'],
+ ['change-me','placeholder password','The rg_app role is created with a placeholder password. Fine locally; set a real secret before any deployment.']]
+ .map(([b,h,p])=>`<div><b>${esc(b)}</b><h3>${esc(h)}</h3><p>${esc(p)}</p></div>`).join('');
 }
 </script>
 </body>

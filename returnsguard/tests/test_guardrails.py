@@ -72,6 +72,19 @@ def test_gate_blocks_subjective_denial_and_low_confidence(rules):
                                 validation_failed=False, kill_switch=False, budget_exceeded=False, rules=rules) == []
 
 
+def test_gate_sends_inspected_item_without_condition_to_a_person(rules):
+    ok = _decision()
+    args = {"decision": ok, "tier": 2, "risk_score": 0.1, "risk_unavailable": False, "confidence": 0.99,
+            "validation_failed": False, "kill_switch": False, "budget_exceeded": False, "rules": rules}
+    blank = [{"return_line_id": "C1-R1", "scanned_sku": "APP-0001", "condition": None}]
+    assert any("no condition" in r for r in tiers.human_required(**args, policy_lines=blank))
+    # Not inspected yet (nothing scanned) is the park path, not this rule; a recorded condition passes.
+    assert tiers.human_required(**args, policy_lines=[{"return_line_id": "C1-R1", "scanned_sku": None,
+                                                      "condition": None}]) == []
+    assert tiers.human_required(**args, policy_lines=[{"return_line_id": "C1-R1", "scanned_sku": "APP-0001",
+                                                      "condition": "used"}]) == []
+
+
 def test_confidence_composite(monkeypatch):
     monkeypatch.setattr(confidence, "load_weights", lambda: dict(confidence.DEFAULT_WEIGHTS))
     score, parts = confidence.composite(evidence_score=1.0, validation_attempts=0, consistency_score=1.0,
