@@ -130,13 +130,17 @@ def latest_per_case(rows: list[dict]) -> list[dict]:
     return list(seen.values())
 
 
-def patterns_from_rows(case_id: str, claim_reason: str, pattern_key: str, rows: list[dict]) -> dict:
+def patterns_from_rows(case_id: str, claim_reason: str, pattern_key: str, rows: list[dict],
+                       policy_version: str | None = None) -> dict:
     """Feedback on other cases: the same pattern, and the same claim reason. The case itself and its
-    eval copies are left out, so a case never counts as its own precedent."""
+    eval copies are left out, so a case never counts as its own precedent. With policy_version, only
+    reviews made under that version count: they show how the AI behaved under the rules this case is on,
+    and a fix shipped in a later version makes earlier corrections out of date."""
     base = base_case_id(case_id)
     others = latest_per_case([r for r in rows if base_case_id(r["case_id"]) != base
-                              and r["claim_reason"] == claim_reason])
-    return {"case_id": case_id, "pattern_key": pattern_key,
+                              and r["claim_reason"] == claim_reason
+                              and (policy_version is None or r.get("policy_version") == policy_version)])
+    return {"case_id": case_id, "pattern_key": pattern_key, "policy_version": policy_version,
             "same_pattern": stats([r for r in others if r["pattern_key"] == pattern_key]),
             "same_reason": stats(others),
             "note": "Reviewer aid only. The AI never sees this; changes reach it only through a new "
@@ -177,10 +181,12 @@ async def patterns_for_case(case: dict) -> dict:
     cf = case.get("case_file") or {}
     reason = (case.get("claim") or {}).get("reason") or ""
     key, _ = case_facts(reason, cf.get("policy"), case.get("tier"))
+    version = (cf.get("policy") or {}).get("policy_version")  # the version this case is pinned to
     async with db.conn() as c:
         cur = await c.execute(
             "SELECT case_id, source, changed, change_kind, claim_reason, pattern_key, ai_proposal, human_decision, "
-            "note, created_at FROM review_feedback WHERE claim_reason = %s ORDER BY created_at DESC LIMIT %s",
-            (reason, MAX_ROWS))
+            "note, policy_version, created_at FROM review_feedback WHERE claim_reason = %s "
+            "AND (%s::text IS NULL OR policy_version = %s) ORDER BY created_at DESC LIMIT %s",
+            (reason, version, version, MAX_ROWS))
         rows = await cur.fetchall()
-    return patterns_from_rows(case["case_id"], reason, key, rows)
+    return patterns_from_rows(case["case_id"], reason, key, rows, policy_version=version)

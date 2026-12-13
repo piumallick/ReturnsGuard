@@ -1,7 +1,7 @@
 """Reviewer-correction memory: seed it, export it as eval labels, and see where reviewers disagree.
 
     python scripts/review_memory.py seed --from-eval pol6      # bootstrap from an eval run's escalated cases
-    python scripts/review_memory.py report                     # patterns where reviewers change the AI most
+    python scripts/review_memory.py report                     # where reviewers change the AI most (active policy)
     python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 
 seed:   for each case the eval sent to a person, the reference label plays the reviewer. Rows are marked
@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from returnguard import db, review_memory
+from returnguard.policy.loader import load_policy
 
 
 def label_lines(label: dict, prefix: str) -> list[dict]:
@@ -67,10 +68,15 @@ async def seed(run: str) -> None:
           f"from the AI), {missing} without a stored case file (pattern by claim reason only).")
 
 
-async def report(min_cases: int) -> None:
+async def report(min_cases: int, policy_version: str) -> None:
+    """Patterns ranked by how often people changed the AI. Default: reviews under the active policy only,
+    since a fix shipped in a newer version makes older corrections out of date."""
+    version = None if policy_version == "all" else (policy_version or load_policy()["policy_version"])
     async with db.conn() as c:
-        cur = await c.execute("SELECT case_id, created_at, pattern_key, source, changed, change_kind FROM review_feedback")
+        cur = await c.execute("SELECT case_id, created_at, pattern_key, source, changed, change_kind FROM review_feedback "
+                              "WHERE %s::text IS NULL OR policy_version = %s", (version, version))
         rows = review_memory.latest_per_case(await cur.fetchall())
+    print(f"policy {version or 'all versions'}: ", end="")
     groups: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
         groups[r["pattern_key"]].append(r)
@@ -121,6 +127,7 @@ async def main() -> None:
     s.add_argument("--from-eval", required=True, help="eval run name, e.g. pol6")
     r = sub.add_parser("report")
     r.add_argument("--min-cases", type=int, default=3)
+    r.add_argument("--policy-version", default="", help="default: the active version; 'all' for every version")
     e = sub.add_parser("export")
     e.add_argument("--out", type=Path, default=ROOT / "data" / "truth" / "reviewer_labels.jsonl")
     a = ap.parse_args()
@@ -128,7 +135,7 @@ async def main() -> None:
         if a.cmd == "seed":
             await seed(a.from_eval)
         elif a.cmd == "report":
-            await report(a.min_cases)
+            await report(a.min_cases, a.policy_version)
         else:
             await export(a.out)
     finally:

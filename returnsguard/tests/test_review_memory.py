@@ -96,3 +96,16 @@ def test_the_ai_never_reads_reviewer_memory():
     uses = re.findall(r"review_memory\.(\w+)", nodes)
     assert uses == ["record"], uses
     assert "review_feedback" not in (SRC / "precedents.py").read_text()
+
+
+def test_patterns_count_only_reviews_under_the_case_policy_version():
+    """A fix in a newer policy makes older corrections out of date: v2's denials of unconfirmed damage
+    were fixed in v3, so a v3 case must not see them."""
+    k = "damaged|apparel:like_new"
+    old = [{**_row(f"RC{i}", k, True, "from_deny"), "policy_version": "v2"} for i in range(2, 6)]
+    new = [{**_row("RC9", k, False), "policy_version": "v3"}]
+    v3 = rm.patterns_from_rows("RC1", "damaged", k, old + new, policy_version="v3")
+    assert (v3["same_pattern"]["reviewed"], v3["same_pattern"]["changed"]) == (1, 0)
+    assert v3["policy_version"] == "v3"
+    every = rm.patterns_from_rows("RC1", "damaged", k, old + new)
+    assert (every["same_pattern"]["reviewed"], every["same_pattern"]["changed"]) == (5, 4)
