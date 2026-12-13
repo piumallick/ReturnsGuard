@@ -14,7 +14,7 @@ from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel
 
-from returnguard import db, precedents
+from returnguard import db, precedents, review_memory
 from returnguard.config import get_settings
 from returnguard.llm.router import LLMUnavailable, get_router
 from returnguard.models import ClaimIn, ReviewAction, ReviewerAnswer, ReviewerQuestion
@@ -162,6 +162,16 @@ async def case_policy_preview(case_id: str):
         cur = await c.execute("SELECT source, payload FROM evidence WHERE case_id = %s AND NOT missing", (case_id,))
         evidence = await cur.fetchall()
     return policy_preview.preview(case_id, case["claim"], evidence)
+
+
+@app.get("/review/cases/{case_id}/review-patterns", dependencies=[Depends(reviewer_auth)])
+async def case_review_patterns(case_id: str):
+    """How reviewers handled cases like this one (reviewer-correction memory). For people only:
+    never added to any model's context."""
+    case = await db.get_case(case_id)
+    if not case:
+        raise HTTPException(404, "case not found")
+    return await review_memory.patterns_for_case(case)
 
 
 @app.get("/review/accepted", dependencies=[Depends(reviewer_auth)])

@@ -94,6 +94,22 @@ The review UI shows each escalated case's closest resolved precedents, using ret
 - **Embeddings:** fake mode uses deterministic feature hashing, which measures word overlap, not meaning. Live mode uses OpenAI `text-embedding-3-small` at 512 dimensions; Anthropic has no embeddings API, so without `OPENAI_API_KEY` the panel shows none. Switching models re-embeds automatically, and search only compares vectors from the same model.
 - **Requires pgvector:** compose uses `pgvector/pgvector:pg16`. To run natively on Postgres 16, build pgvector from source (Homebrew's formula only targets Postgres 18 and 19).
 
+## Reviewer-correction memory
+
+Every accepted review is remembered: what the AI proposed, what the person decided, and the case's policy facts. This is the system's long-term memory, and it is deliberately for people only.
+
+- **What is stored** (`review_feedback`): one row per accepted approve, edit or reject (after validation, so a refused edit never counts). Each row has a pattern key: the claim reason plus each item's category and inspected condition, e.g. `damaged|apparel:like_new`. It also records whether the person changed the AI's proposal and how (to a denial, a lower amount, ...), with the reviewer's note PII-masked. No customer ID: patterns are about the claim, not the person.
+- **Where reviewers see it:** the "Similar past cases" tab opens with *What reviewers did on cases like this*, for the same claim and items and for the same claim reason. The MCP server's `review_patterns` tool returns the same thing. A case never counts as its own precedent, and each case counts once.
+- **How the system learns from it:** `scripts/review_memory.py report` ranks the patterns where people change the AI most; `export` writes real reviews as eval labels (`label_source: reviewer_correction`, golden.jsonl format). Fixes ship as a new policy or prompt version that must pass the eval gate, as policy v2 did.
+- **The AI never reads it.** Not the reasoner, the votes, the case-file summary or "Ask the AI"; a test enforces this. Memory the AI read while deciding would make decisions unreproducible from their recorded versions, let one customer's injected text reach other cases, and bring back suspicion of people that the precedent search leaves out.
+- **Bootstrapping:** until real reviews exist, `seed --from-eval <run>` lets the reference labels play the reviewer on each case the eval escalated (`source: eval_seed`, shown as such in the UI and never exported). Seeding from pol6 gave 100 cases, 19 where the label differs from the AI. The clearest pattern: on "damaged" claims for items inspected as like-new, the AI proposed a denial on all 4 and the labels paid a partial refund.
+
+```bash
+python scripts/review_memory.py seed --from-eval pol6
+python scripts/review_memory.py report --min-cases 3
+python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
+```
+
 ## Read-only MCP server
 
 `src/returnguard/mcp_server.py` lets Claude, or any MCP client, look at ReturnGuard and answer questions about it, without being able to change anything. Claude Code picks it up from `.mcp.json` in this folder; approve it when prompted. The services must be running (`scripts/run_local.sh start`), and the venv needs the extra: `pip install -e ".[mcp]"`.
@@ -103,6 +119,7 @@ The review UI shows each escalated case's closest resolved precedents, using ret
 | `review_queue` | Cases waiting for a person: tier, why, proposed refund, confidence, review deadline |
 | `get_case` | One case: masked case file, evidence, latest audit events |
 | `similar_cases` | Resolved cases most like this one |
+| `review_patterns` | How reviewers handled cases like this one (reviewer-correction memory) |
 | `policy_preview` | What the case's items would get under each policy version (v1 vs v2) |
 | `policy_rules` | The configured policy, active or a given version |
 | `recent_outcomes` | Recent refunds, or every customer message queued or sent |
@@ -186,6 +203,7 @@ src/returnguard/
   graph/                 state.py, nodes.py, build.py
   precedents.py          similar past cases for reviewers (profile, index, search)
   mcp_server.py          read-only MCP server (Claude Code: .mcp.json)
+  review_memory.py       reviewer-correction memory (record, patterns); never read by the AI
   policy/                engine.py, tiers.py, loader.py, preview.py, policy_v1.yaml, policy_v2.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
@@ -196,7 +214,7 @@ src/returnguard/
   worker.py, scheduler.py
 db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings
 evals/                   metrics, offline harness, online harness, confidence calibration
-scripts/                 dataset generator, claim builders, webhook replay, data map builder
+scripts/                 dataset generator, claim builders, webhook replay, data map builder, review memory
 docs/data-map.html       animated data map: trace any claim through the tables
 docs/*Case Flow.png      case flow diagram
 docs/*Architecture.docx  solution architecture

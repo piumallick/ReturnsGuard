@@ -7,6 +7,8 @@ so any worker can pick up any case and a crashed worker loses nothing.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 
 import psycopg
@@ -15,7 +17,7 @@ from arq.connections import RedisSettings
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.types import Command
 
-from returnguard import customer_message, db
+from returnguard import customer_message, db, review_memory
 from returnguard.config import get_settings
 from returnguard.execution.outbox import commit_decision
 from returnguard.graph.build import build_graph
@@ -112,6 +114,13 @@ async def _apply_post_execution_review(case_id: str, values: dict, payload: dict
                                                                         customer_message.item_labels(values))
                                             .model_dump(mode="json"), "source": "template"},
                           customer_id=values["claim"].get("customer_id"))
+    edited = action.edited_decision.model_dump(mode="json")
+    digest = hashlib.sha256(json.dumps(edited, sort_keys=True).encode()).hexdigest()[:12]
+    await review_memory.record(
+        feedback_id=f"PX-{case_id}-{action.reviewer_id}-{digest}", case_id=case_id, source="post_execution_review",
+        reviewer_id=action.reviewer_id, action="edit", claim_reason=values["claim"]["reason"],
+        policy=values.get("policy"), tier=values.get("tier"), ai_lines=(values.get("decision") or {}).get("lines"),
+        human_lines=edited["lines"], note=action.note, versions=values.get("versions"))
 
 
 class WorkerSettings:

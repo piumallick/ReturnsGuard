@@ -57,6 +57,7 @@ class ReadOnlyApi:
     GETS = tuple(re.compile(p) for p in (
         r"^/healthz$", r"^/review/queue$", r"^/review/cases/[A-Za-z0-9_]+$",
         r"^/review/cases/[A-Za-z0-9_]+/similar$", r"^/review/cases/[A-Za-z0-9_]+/policy-preview$",
+        r"^/review/cases/[A-Za-z0-9_]+/review-patterns$",
         r"^/review/accepted$", r"^/review/messages$", r"^/admin/kill-switch$", r"^/metrics/summary$"))
     POSTS = (re.compile(r"^/review/cases/[A-Za-z0-9_]+/ask$"),)
     OPS_PATHS = ("/admin/", "/metrics/")
@@ -173,6 +174,13 @@ def build_server(api: ReadOnlyApi | None = None) -> MCPServer:
     async def similar_cases(case_id: str, k: int = 5) -> list[dict]:
         """Resolved past cases most like this one, with how they were decided. Reference only."""
         return clean(await api.get(f"/review/cases/{_case_id(case_id)}/similar", k=_clamp(k, 1, 20)))
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def review_patterns(case_id: str) -> dict:
+        """How reviewers handled cases like this one (reviewer-correction memory): how often they changed the
+        AI's proposal on the same claim and items, and on the same claim reason, how (denied instead, lower
+        amount, ...), with recent examples. Rows from eval runs are marked source=eval_seed."""
+        return clean(await api.get(f"/review/cases/{_case_id(case_id)}/review-patterns"))
 
     @mcp.tool(annotations=READ_ONLY)
     async def policy_preview(case_id: str) -> dict:

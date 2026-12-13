@@ -43,6 +43,9 @@ case "${1:-}" in
       || psql -d postgres -c "CREATE ROLE returnguard LOGIN PASSWORD 'returnguard'"
     psql -d postgres -Atc "select 1 from pg_database where datname='returnguard'" | grep -q 1 || reset_db
     [[ "${2:-}" == "--reset" ]] && reset_db
+    # The schema is idempotent (IF NOT EXISTS throughout), so new tables reach an existing database too.
+    PGPASSWORD=returnguard psql -q -v ON_ERROR_STOP=1 -h localhost -U returnguard -d returnguard \
+      -c "SET client_min_messages = warning" -f db/schema.sql
     WKEY=${EXTERNAL_WRITE_KEY:-dev-write-key}
     export PYTHONPATH=src
     echo "Starting services"

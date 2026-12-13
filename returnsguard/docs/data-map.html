@@ -222,7 +222,7 @@ h2.big{font-size:clamp(30px,4vw,44px);max-width:20ch}
   <div class="head">
    <div>
     <h2 class="big">Once a claim arrives, ReturnGuard keeps its own record</h2>
-    <p class="lead">The files above stand in for outside systems. Everything ReturnGuard does with a claim is written to its own Postgres database: twelve tables plus LangGraph's saved workflow state. Click any table to see what it holds, who writes it and why it exists.</p>
+    <p class="lead">The files above stand in for outside systems. Everything ReturnGuard does with a claim is written to its own Postgres database: thirteen tables plus LangGraph's saved workflow state. Click any table to see what it holds, who writes it and why it exists.</p>
    </div>
    <div class="figs" id="dbfigs"></div>
   </div>
@@ -597,6 +597,9 @@ const T=[
  {id:'audit_log',c:3,r:2,g:'rec',n:14611,real:308,k:'seq, event, detail',p:'Every event in a case\'s life, in order. Append-only.',
   v:[['event','claim_received, tier_routed, confidence_gate, decision_committed, effect_applied, case_resolved…'],['detail','the event\'s data as JSON'],['case_id','no foreign key, so system-wide events fit too']],
   w:'Everything, through db.audit. A trigger rejects UPDATE and DELETE, and the app role has neither right. The review UI\'s history tab and Ask the AI read it.'},
+ {id:'review_feedback',c:4,r:1,g:'dec',n:100,real:0,k:'pattern_key, changed, change_kind',p:'Reviewer-correction memory: what a person did with the AI\'s proposal, one row per accepted review, plus 100 rows seeded from the pol6 eval run.',
+  v:[['pattern_key','claim reason plus each item\'s category:condition, e.g. damaged|apparel:like_new'],['changed, change_kind','whether the person changed the AI\'s proposal, and how: to a denial, a lower amount, ...'],['source','review · post_execution_review · eval_seed (the reference label plays the reviewer)']],
+  w:'Written by the review step once a review passes validation. Read by reviewers ("on cases like this, reviewers changed the AI 3 of 5 times") and exported as eval labels. The AI never reads it.'},
  {id:'checkpoints',c:4,r:2,g:'rec',n:23975,real:416,k:'thread_id = case_id',p:'LangGraph\'s saved workflow state after every step, with 73,419 checkpoint_writes and 30,110 checkpoint_blobs beside it.',
   v:[['thread_id','the case ID'],['checkpoint','the full graph state at that step']],
   w:'Created by LangGraph\'s checkpointer, not schema.sql. It lets a case pause for days (parked, in review) and survive a worker crash, resuming exactly where it stopped.'}];
@@ -604,10 +607,10 @@ const T=[
 const E=[['evidence','return_case','case_id','fk'],['return_line','return_case','case_id','fk'],['human_review','return_case','case_id','fk'],
  ['decision','return_case','case_id','fk'],['case_profile','return_case','case_id','fk'],['policy_version','decision','version','fk'],
  ['outbox','decision','decision_id','fk'],['outbox','return_case','case_id','fk'],['order_lock','return_case','order_id','soft'],
- ['audit_log','return_case','case_id','soft'],['checkpoints','return_case','thread_id','soft'],['outbox','ext','calls','call']];
+ ['audit_log','return_case','case_id','soft'],['checkpoints','return_case','thread_id','soft'],['review_feedback','human_review','review_id','soft'],['outbox','ext','calls','call']];
 const colOf=t=>t.g==='ext'?MUTE:C[t.g];
 let sel='return_case';
-$('dbfigs').innerHTML=[['12','tables'],['34','real cases'],['1,200','eval copies'],['14,611','audit events']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
+$('dbfigs').innerHTML=[['13','tables'],['34','real cases'],['1,200','eval copies'],['14,611','audit events']].map(([b,s])=>`<div><b>${b}</b><span>${s}</span></div>`).join('');
 $('dbkey').innerHTML=Object.keys(G).map(k=>`<span><i style="border-color:${C[k]};background:${C[k]}44"></i>${G[k]}</span>`).join('');
 $('dbchips').innerHTML=T.map(t=>`<button type="button" data-id="${t.id}" aria-pressed="false">${t.id==='ext'?'outside systems':t.id}</button>`).join('');
 $('dbchips').addEventListener('click',e=>{const b=e.target.closest('button');if(b)pick(b.dataset.id)});
@@ -627,7 +630,7 @@ function draw(){
  T.forEach(t=>{const g=geo[t.id],x=g.x-bw/2,y=g.y-bh/2,on=t.id===sel,col=colOf(t),ext=t.g==='ext';
   h+=`<g data-id="${t.id}" style="cursor:pointer"><rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="10" fill="${ext?'#ffffff':on?col+'66':col+'26'}" stroke="${on?INK:col}" stroke-width="${on||t.id==='return_case'?2.6:1.4}" ${ext?'stroke-dasharray="6 4"':''}/>`;
   const nm=ext?(tr?'outside':'outside systems'):t.id;
-  h+=`<text x="${x+(tr?8:11)}" y="${y+22}" font-size="${bw<112?11.5:bw<124?13:14}" font-weight="700" fill="${INK}" font-family="Red Hat Display" style="stroke:none">${esc(nm)}</text>`;
+  h+=`<text x="${x+(tr?8:11)}" y="${y+22}" font-size="${Math.min(bw<112?11.5:bw<124?13:14,+((bw-(tr?12:20))/(nm.length*.53)).toFixed(1))}" font-weight="700" fill="${INK}" font-family="Red Hat Display" style="stroke:none">${esc(nm)}</text>`;
   h+=`<text x="${x+11}" y="${y+40}" font-size="12" fill="${MUTE}" style="stroke:none">${ext?'via the relay only':esc(fmt(t.n))+(t.n===1?' row':' rows')}</text>`;
   if(full&&t.real!=null)h+=`<text x="${x+11}" y="${y+58}" font-size="12" fill="${MUTE}" style="stroke:none">${esc(fmt(t.real))} real</text>`;
   h+='</g>';});
@@ -663,7 +666,7 @@ $('track').innerHTML=[['1','Item handling','Warehouse: restock, refurbish, liqui
 const fl=(s,bg,fg)=>`<span class="pill" style="background:${bg};color:${fg}">${s}</span>`,ar='<span class="a">→</span>';
 $('oflow').innerHTML=fl('pending','#e8edf3','#3b4a5c')+ar+fl('in_flight','#fdf0cf','#7a5600')+ar+fl('done','#dff3ea','#16603f')+'<span class="a">or</span>'+fl('failed','#fbe0d9','#8a2a17')+fl('compensated','#ece6fb','#4b3796')+fl('cancelled','#e8edf3','#3b4a5c');
 
-const SAFE=[['The AI guessing a partial-refund amount','Policy v2 sets the amount; the validator rejects any other unless a person decided it','policy_version'],['A decision saved without its actions, or the reverse','The outbox rows are written in the same transaction as the decision','outbox'],
+const SAFE=[['The AI teaching itself from reviewers','review_feedback is read by people and exported as eval labels; changes reach the AI only as a new policy or prompt version','review_feedback'],['The AI guessing a partial-refund amount','Policy v2 sets the amount; the validator rejects any other unless a person decided it','policy_version'],['A decision saved without its actions, or the reverse','The outbox rows are written in the same transaction as the decision','outbox'],
  ['Paying a refund twice','Each row\'s idempotency key goes to the payment API; the relay re-reads the refundable balance first; decision IDs are hashes, so re-committing does nothing','outbox, decision'],
  ['Two cases refunding the same order','One lease row per order, taken by a single conditional INSERT','order_lock'],
  ['The AI moving money itself','Only the relay holds write keys, and it only acts on outbox rows','outbox'],

@@ -655,7 +655,40 @@ with t_ask:
             except httpx.HTTPError as exc:
                 st.error(f"Couldn't reach the AI: {exc}")
 
+KIND_LABEL = {"to_deny": "Denied instead", "from_deny": "Refunded instead of denied",
+              "resolution": "Different outcome", "amount_down": "Lower amount", "amount_up": "Higher amount",
+              "no_proposal": "AI made no proposal"}
+
+
+def review_patterns_panel(case_id: str) -> None:
+    """Reviewer-correction memory: how people handled cases like this. The AI never sees it."""
+    try:
+        pat = api("GET", f"/review/cases/{case_id}/review-patterns")
+    except httpx.HTTPError:
+        st.caption("Reviewer history isn't available right now.")
+        return
+    st.markdown("**What reviewers did on cases like this**")
+    same, broad = pat["same_pattern"], pat["same_reason"]
+    pattern_text = " · ".join(nice(p) for p in pat["pattern_key"].split("|"))
+    st.markdown(f"Same claim and items ({e(pattern_text)}): **{e(same['headline'])}**", unsafe_allow_html=True)
+    st.markdown(f"Same claim reason, any items: {e(broad['headline'])}", unsafe_allow_html=True)
+    seeded = same["sources"].get("eval_seed", 0) + broad["sources"].get("eval_seed", 0)
+    if seeded:
+        st.caption("Includes cases seeded from eval runs, where the reference labels stand in for reviewers. "
+                   "A real review of the same case replaces its seed.")
+    examples = same["examples"] or broad["examples"]
+    if examples:
+        with st.expander(f"Recent changes ({len(examples)})"):
+            st.dataframe([{"Case": x["case_id"], "AI proposed": x["ai"], "Reviewer decided": x["reviewer"],
+                           "Change": KIND_LABEL.get(x["kind"], nice(x["kind"])),
+                           "From": "eval labels" if x["source"] == "eval_seed" else "reviewer",
+                           "Note": x["note"]} for x in examples], hide_index=True, width="stretch")
+    st.caption("The AI never sees this. Patterns reach it only through a new policy or prompt version.")
+    st.divider()
+
+
 with t_similar:
+    review_patterns_panel(case_id)
     st.caption("For reference only: resolved cases with the same claim reason, from other customers. "
                "The AI never sees these and they don't change its suggestion.")
     try:

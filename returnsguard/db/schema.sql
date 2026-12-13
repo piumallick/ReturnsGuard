@@ -86,6 +86,36 @@ CREATE TABLE IF NOT EXISTS human_review (
     reviewed_at  timestamptz NOT NULL DEFAULT now()
 );
 
+-- Reviewer-correction memory: what a person did with the AI's proposal, once the review was accepted.
+-- One row per accepted review (approve, edit or reject), plus rows seeded from eval runs (source
+-- 'eval_seed', where the reference label plays the reviewer). Read by reviewers ("on cases like this,
+-- reviewers changed the AI 3 of 5 times") and exported as eval labels; NEVER read by the AI, so the
+-- live system only learns through a versioned policy or prompt release.
+-- pattern_key = claim reason plus the sorted category:condition of each line, e.g.
+-- "not_as_described|electronics:used|footwear:new". No customer ID: patterns are about the claim.
+-- No FK on case_id, like audit_log: seeds reference eval copies that cleanup may close.
+CREATE TABLE IF NOT EXISTS review_feedback (
+    feedback_id     text PRIMARY KEY,      -- the human_review ID, or eval:<run>:<case_id> for seeds
+    case_id         text NOT NULL,
+    source          text NOT NULL,         -- review | post_execution_review | eval_seed
+    reviewer_id     text NOT NULL,
+    action          text NOT NULL,         -- approve | edit | reject
+    changed         boolean NOT NULL,      -- the person's decision differs from the AI's proposal
+    change_kind     text NOT NULL,         -- none | to_deny | from_deny | resolution | amount_down | amount_up | no_proposal
+    claim_reason    text NOT NULL,
+    pattern_key     text NOT NULL,
+    facts           jsonb NOT NULL,        -- tier, amount band, per line: category, condition, window, final sale
+    ai_proposal     jsonb,                 -- {resolution, total_refund, lines}; null if the AI made none
+    human_decision  jsonb NOT NULL,        -- same shape
+    note            text,                  -- the reviewer's note, PII-masked
+    policy_version  text,
+    prompt_version  text,
+    model_version   text,
+    created_at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS review_feedback_pattern_idx ON review_feedback (pattern_key);
+CREATE INDEX IF NOT EXISTS review_feedback_reason_idx ON review_feedback (claim_reason);
+
 -- Transactional outbox: written in the same transaction as the decision.
 -- Only the relay (holder of the write keys) moves rows out of 'pending'. A row runs only when every
 -- earlier step of the same decision is finished; with the kill switch on, only human-approved

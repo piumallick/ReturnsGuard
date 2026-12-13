@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from langgraph.types import interrupt
 
-from returnguard import customer_message, db, precedents
+from returnguard import customer_message, db, precedents, review_memory
 from returnguard.config import get_settings
 from returnguard.execution import lock
 from returnguard.execution.outbox import commit_decision
@@ -399,6 +399,7 @@ async def hitl_review(state):
                   "disposition": "restock" if ln["return_line_id"] in state.get("inspections", {}) else "none",
                   "denial_reason_code": "reviewer_rejected", "rationale": action.note or "Rejected by reviewer.",
                   "evidence_ids": []} for ln in _lines(state)]
+        await _remember_review(state, review_id, action, lines)
         return {"decision": {"lines": lines, "overall_rationale": action.note, "self_rating": 1.0},
                 "decided_by": who, "review_errors": [], "route": "auto"}
     if not state.get("policy"):
@@ -414,7 +415,18 @@ async def hitl_review(state):
     if not result.ok:  # FR-14: edits are re-validated
         await db.set_case(state["case_id"], escalation_reason="edit rejected: " + "; ".join(result.errors)[:900])
         return {"review_errors": result.errors}
-    return {"decision": decision.model_dump(mode="json"), "decided_by": who, "review_errors": [], "route": "auto"}
+    final = decision.model_dump(mode="json")
+    await _remember_review(state, review_id, action, final["lines"])
+    return {"decision": final, "decided_by": who, "review_errors": [], "route": "auto"}
+
+
+async def _remember_review(state, review_id: str, action, human_lines: list[dict]) -> None:
+    """Reviewer-correction memory: only accepted reviews, after validation. Read by people, never the AI."""
+    await review_memory.record(
+        feedback_id=review_id, case_id=state["case_id"], source="review", reviewer_id=action.reviewer_id,
+        action=action.action, claim_reason=state["claim"]["reason"], policy=state.get("policy"),
+        tier=state.get("tier"), ai_lines=(state.get("decision") or {}).get("lines"), human_lines=human_lines,
+        note=action.note, versions=state.get("versions"))
 
 
 # ---------------------------------------------------------------- 9. execute + finalize
