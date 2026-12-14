@@ -683,8 +683,14 @@ def review_patterns_panel(case_id: str) -> None:
                            "Change": KIND_LABEL.get(x["kind"], nice(x["kind"])),
                            "From": "eval labels" if x["source"] == "eval_seed" else "reviewer",
                            "Note": x["note"]} for x in examples], hide_index=True, width="stretch")
-    version = f"Counts only reviews under policy {pat['policy_version']}, the version this case runs on. " \
-        if pat.get("policy_version") else ""
+    if pat.get("fallback"):
+        st.warning(f"No reviews under policy {pat['policy_version']} (this case's version) yet. Showing reviews "
+                   f"from policy {pat['shown_version']}, whose rules may differ from this case's.")
+        version = ""
+    elif pat.get("policy_version"):
+        version = f"Counts only reviews under policy {pat['policy_version']}, the version this case runs on. "
+    else:
+        version = ""
     st.caption(f"{version}The AI never sees this. Patterns reach it only through a new policy or prompt version.")
     st.divider()
 

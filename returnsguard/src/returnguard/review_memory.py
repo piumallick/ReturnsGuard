@@ -130,17 +130,36 @@ def latest_per_case(rows: list[dict]) -> list[dict]:
     return list(seen.values())
 
 
+def _version_order(v: str | None) -> tuple[int, str]:
+    """v2 < v3 < v10; anything unparseable sorts first."""
+    digits = "".join(ch for ch in (v or "") if ch.isdigit())
+    return (int(digits) if digits else -1, v or "")
+
+
 def patterns_from_rows(case_id: str, claim_reason: str, pattern_key: str, rows: list[dict],
                        policy_version: str | None = None) -> dict:
     """Feedback on other cases: the same pattern, and the same claim reason. The case itself and its
     eval copies are left out, so a case never counts as its own precedent. With policy_version, only
     reviews made under that version count: they show how the AI behaved under the rules this case is on,
-    and a fix shipped in a later version makes earlier corrections out of date."""
+    and a fix shipped in a later version makes earlier corrections out of date.
+
+    Fallback: if no review under the case's version has this claim reason, the newest other version
+    that has some is used instead, and the result says so (fallback, shown_version). One version only,
+    never a mix, so a correction that a later version fixed is not counted next to the fix."""
     base = base_case_id(case_id)
-    others = latest_per_case([r for r in rows if base_case_id(r["case_id"]) != base
-                              and r["claim_reason"] == claim_reason
-                              and (policy_version is None or r.get("policy_version") == policy_version)])
+    candidates = [r for r in rows if base_case_id(r["case_id"]) != base and r["claim_reason"] == claim_reason]
+    shown, fallback = policy_version, False
+    if policy_version is not None:
+        own = [r for r in candidates if r.get("policy_version") == policy_version]
+        if not own:
+            others = {r.get("policy_version") for r in candidates if r.get("policy_version")}
+            if others:
+                shown, fallback = max(others, key=_version_order), True
+                own = [r for r in candidates if r.get("policy_version") == shown]
+        candidates = own
+    others = latest_per_case(candidates)
     return {"case_id": case_id, "pattern_key": pattern_key, "policy_version": policy_version,
+            "shown_version": shown, "fallback": fallback,
             "same_pattern": stats([r for r in others if r["pattern_key"] == pattern_key]),
             "same_reason": stats(others),
             "note": "Reviewer aid only. The AI never sees this; changes reach it only through a new "
@@ -186,7 +205,7 @@ async def patterns_for_case(case: dict) -> dict:
         cur = await c.execute(
             "SELECT case_id, source, changed, change_kind, claim_reason, pattern_key, ai_proposal, human_decision, "
             "note, policy_version, created_at FROM review_feedback WHERE claim_reason = %s "
-            "AND (%s::text IS NULL OR policy_version = %s) ORDER BY created_at DESC LIMIT %s",
-            (reason, version, version, MAX_ROWS))
+            "ORDER BY created_at DESC LIMIT %s",  # every version: patterns_from_rows picks one
+            (reason, MAX_ROWS))
         rows = await cur.fetchall()
     return patterns_from_rows(case["case_id"], reason, key, rows, policy_version=version)

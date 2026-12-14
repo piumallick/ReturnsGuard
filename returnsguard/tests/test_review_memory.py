@@ -109,3 +109,17 @@ def test_patterns_count_only_reviews_under_the_case_policy_version():
     assert v3["policy_version"] == "v3"
     every = rm.patterns_from_rows("RC1", "damaged", k, old + new)
     assert (every["same_pattern"]["reviewed"], every["same_pattern"]["changed"]) == (5, 4)
+
+
+def test_patterns_fall_back_to_the_newest_other_version_and_say_so():
+    k = "damaged|apparel:like_new"
+    rows = ([{**_row(f"RC{i}", k, True, "from_deny"), "policy_version": "v2"} for i in range(2, 5)]
+            + [{**_row("RC9", k, False), "policy_version": "v3"}])
+    v1 = rm.patterns_from_rows("RC1", "damaged", k, rows, policy_version="v1")
+    assert (v1["fallback"], v1["shown_version"], v1["policy_version"]) == (True, "v3", "v1")
+    assert (v1["same_pattern"]["reviewed"], v1["same_pattern"]["changed"]) == (1, 0)  # v3 only, never a mix
+    v3 = rm.patterns_from_rows("RC1", "damaged", k, rows, policy_version="v3")
+    assert (v3["fallback"], v3["shown_version"]) == (False, "v3")
+    none = rm.patterns_from_rows("RC1", "damaged", k, [], policy_version="v1")
+    assert (none["fallback"], none["same_reason"]["reviewed"]) == (False, 0)
+    assert rm._version_order("v10") > rm._version_order("v9")
