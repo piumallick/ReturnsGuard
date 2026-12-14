@@ -56,6 +56,10 @@ class Settings:
     investigator_timeout_seconds: float = field(
         default_factory=lambda: float(_env("INVESTIGATOR_TIMEOUT_SECONDS", "30")))
 
+    # LLM-as-a-judge for explanation quality (evals/judge.py, offline only). Empty: the frontier model.
+    # A different model from the writer's reduces self-preference.
+    judge_model: str = field(default_factory=lambda: _env("JUDGE_MODEL", ""))
+
     # The policy version new cases are decided under (policy/policy_<version>.yaml). Older decisions keep theirs.
     policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v3"))
     data_dir: str = field(default_factory=lambda: _env("DATA_DIR", "./data"))

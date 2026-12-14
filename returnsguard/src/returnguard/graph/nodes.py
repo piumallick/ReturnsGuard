@@ -304,6 +304,19 @@ async def validator(state):
 VOTE_TASKS = ("resample", "resample_alt")
 
 
+def _speculate_investigation(state, decision: Decision, rules: dict) -> bool:
+    """Start the investigation before the confidence score is known only when nothing else could send the
+    case to a person: it pays a refund and no hard rule (tier, risk, amount, denial, ...) already applies."""
+    if not get_settings().abuse_investigator or decision.total_refund <= 0:
+        return False
+    hard = tiers.human_required(
+        decision=decision, tier=state["tier"], risk_score=state.get("risk_score"),
+        risk_unavailable=state.get("risk_unavailable", False), confidence=1.0,
+        validation_failed=state.get("validation_failed", False), kill_switch=False,
+        budget_exceeded=state.get("budget_exceeded", False), rules=rules, policy_lines=state["policy"]["lines"])
+    return not hard
+
+
 async def confidence_gate(state):
     s = get_settings()
     rules = case_policy(state)
@@ -315,15 +328,27 @@ async def confidence_gate(state):
     votes: list[dict] = []
     if state["tier"] == 2 and not s.eval_no_self_consistency:
         ctx = _case_context(state)
-        # Alternate two differently-worded prompts so the votes are less likely to share one blind spot.
-        for i in range(s.self_consistency_samples):
-            res, u = await _llm(state, VOTE_TASKS[i % len(VOTE_TASKS)], ctx, ResampleVote)
-            if res is None:
-                updates.update({k: v for k, v in u.items() if k != "escalation_reasons"})
-                break
-            updates["cost_usd"] = updates.get("cost_usd", 0) + u["cost_usd"]
-            updates.setdefault("versions", {}).update(u.get("versions", {}))
-            votes.append(res.obj.as_vote())
+
+        async def run_votes():
+            # Alternate two differently-worded prompts so the votes are less likely to share one blind spot.
+            for i in range(s.self_consistency_samples):
+                res, u = await _llm(state, VOTE_TASKS[i % len(VOTE_TASKS)], ctx, ResampleVote)
+                if res is None:
+                    updates.update({k: v for k, v in u.items() if k != "escalation_reasons"})
+                    break
+                updates["cost_usd"] = updates.get("cost_usd", 0) + u["cost_usd"]
+                updates.setdefault("versions", {}).update(u.get("versions", {}))
+                votes.append(res.obj.as_vote())
+
+        if _speculate_investigation(state, decision, rules):
+            # Start the abuse investigation now, alongside the votes, so it adds little time. Its result is
+            # applied by the investigate node only if the gate routes the case to auto.
+            _, inv = await asyncio.gather(run_votes(), _run_investigation(state, speculative=True))
+            updates["investigation"] = inv["investigation"]
+            updates["cost_usd"] = updates.get("cost_usd", 0) + inv.get("cost_usd", 0)
+            updates.setdefault("versions", {}).update(inv.get("versions", {}))
+        else:
+            await run_votes()
     max_by_line = {ln["return_line_id"]: float(ln["max_refundable"]) for ln in policy["lines"]}
     score, parts = confidence.composite(
         evidence_score=ev_score, validation_attempts=state.get("attempts", 0),
@@ -347,10 +372,27 @@ async def confidence_gate(state):
 
 async def investigate(state):
     """One-way check before an automatic payout (investigator.py). It can send the case to a person;
-    it never changes the decision. Off unless ABUSE_INVESTIGATOR=on."""
+    it never changes the decision. Off unless ABUSE_INVESTIGATOR=on. On Tier 2 the gate usually started
+    the investigation alongside its votes; this node then only applies the result."""
     s = get_settings()
     if not s.abuse_investigator or state.get("route") != "auto" or not state.get("decision"):
         return {}
+    out: dict = {}
+    v = state.get("investigation")
+    if v is None:
+        out = await _run_investigation(state)
+        v = out.get("investigation") or {}
+    if v.get("escalate"):
+        out["route"] = "human"
+        out["escalation_reasons"] = [(f"abuse investigation: possible {v['pattern'].replace('_', ' ')} "
+                                      f"({v['abuse_signal']} signal); a person must decide")]
+    return out
+
+
+async def _run_investigation(state, *, speculative: bool = False) -> dict:
+    """Trigger check, then the agent. Returns state updates: investigation, cost_usd, versions.
+    Never routes: the caller decides what the verdict means for this case."""
+    s = get_settings()
     case_id, claim = state["case_id"], state["claim"]
     decision = Decision.model_validate(state["decision"])
     before = investigator.before_time(claim)
@@ -389,14 +431,10 @@ async def investigate(state):
     v = {**investigator.verdict(res.obj, box.calls), "triggers": why, "model": res.model}
     await db.audit(case_id, "abuse_investigation", {**{k: v[k] for k in ("escalate", "abuse_signal", "pattern",
                                                                           "uncited_evidence_dropped", "triggers")},
+                                                    "speculative": speculative,
                                                     "tool_calls": investigator.audit_calls(box.calls)})
-    out = {"investigation": v, "cost_usd": res.cost_usd,
-           "versions": {"investigator_prompt": res.prompt_version, "investigator_model": res.model}}
-    if v["escalate"]:
-        out["route"] = "human"
-        out["escalation_reasons"] = [(f"abuse investigation: possible {v['pattern'].replace('_', ' ')} "
-                                      f"({v['abuse_signal']} signal); a person must decide")]
-    return out
+    return {"investigation": v, "cost_usd": res.cost_usd,
+            "versions": {"investigator_prompt": res.prompt_version, "investigator_model": res.model}}
 
 
 # ---------------------------------------------------------------- 8. human review

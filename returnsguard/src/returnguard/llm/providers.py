@@ -43,7 +43,7 @@ class Provider(Protocol):
     name: str
 
     async def complete(self, *, model: str, system: str, user: str, schema: dict, schema_name: str,
-                       context: dict, task: str, timeout: float) -> RawResult: ...
+                       context: dict, task: str, timeout: float, max_tokens: int = 1500) -> RawResult: ...
 
     # Tool-using loop (llm.router.LLMRouter.run_agent drives it). `state` is the provider's own
     # conversation record; tools are {"name", "description", "parameters"} with JSON-schema parameters.
@@ -64,14 +64,16 @@ class OpenAIProvider:
         from returnguard.observability import wrap_llm_client
         self.client = wrap_llm_client(AsyncOpenAI(api_key=api_key, max_retries=1), "openai")
 
-    async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout):
+    async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout, max_tokens=1500):
         resp = await self.client.chat.completions.create(
             model=model,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
             response_format={"type": "json_schema", "json_schema": {"name": schema_name, "schema": schema}},
-            max_completion_tokens=1500,
+            max_completion_tokens=max_tokens,
             timeout=timeout,
         )
+        if resp.choices[0].finish_reason == "length":   # reasoning used the budget: say so, not "{}"
+            raise ValueError(f"output cut off at {max_tokens} tokens")
         text = resp.choices[0].message.content or "{}"
         return RawResult(json.loads(text), resp.usage.prompt_tokens, resp.usage.completion_tokens)
 
@@ -104,10 +106,10 @@ class AnthropicProvider:
         from returnguard.observability import wrap_llm_client
         self.client = wrap_llm_client(AsyncAnthropic(api_key=api_key, max_retries=1), "anthropic")
 
-    async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout):
+    async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout, max_tokens=1500):
         resp = await self.client.messages.create(
             model=model,
-            max_tokens=1500,
+            max_tokens=max_tokens,
             system=system,
             messages=[{"role": "user", "content": user}],
             tools=[{"name": "submit", "description": f"Return the {schema_name}", "input_schema": schema}],
@@ -140,7 +142,7 @@ class FakeProvider:
     """Deterministic rules standing in for models, so the plumbing can be exercised offline."""
     name = "fake"
 
-    async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout):
+    async def complete(self, *, model, system, user, schema, schema_name, context, task, timeout, max_tokens=1500):
         data = getattr(self, f"_{task}")(context)
         return RawResult(data, len(system + user) // 4, len(json.dumps(data)) // 4)
 
@@ -229,6 +231,21 @@ class FakeProvider:
                            f"Escalated because: {reasons}. Conflicts: "
                            f"{'; '.join(ctx.get('ambiguity_reasons', [])) or 'none'}."}
 
+
+    @staticmethod
+    def _judge(ctx: dict) -> dict:
+        """Offline stand-in for the explanation judge: flags dollar amounts that appear nowhere in the facts.
+        Plumbing only; it says nothing about explanation quality."""
+        import re
+        facts = json.dumps(ctx["facts"])
+        known = {round(float(x), 2) for x in re.findall(r"\d+(?:\.\d+)?", facts)}
+
+        def grade(text: str) -> dict:
+            bad = [m for m in re.findall(r"\$(\d+(?:\.\d{1,2})?)", text) if round(float(m), 2) not in known]
+            issues = [{"quote": f"${m}", "kind": "wrong_amount", "problem": "amount not in the facts"} for m in bad]
+            return {"faithfulness": 2 if bad else 5, "consistency": 5, "completeness": 4, "clarity": 4,
+                    "critical_error": bool(bad), "issues": issues[:6]}
+        return {name: grade(ctx["texts"].get(name, "")) for name in ("summary", "rationale")}
 
     # ---------------------------------------------------------------- abuse investigator (rules stand-in)
     # Fixed steps and fixed rules, so offline runs and tests exercise the loop. It doubles as the rules

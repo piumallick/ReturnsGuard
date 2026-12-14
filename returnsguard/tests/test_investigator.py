@@ -262,3 +262,62 @@ def test_graph_runs_the_investigator_between_the_gate_and_the_executor():
 def test_before_time_defaults_to_now():
     t = datetime.fromisoformat(inv.before_time({}).replace("Z", "+00:00"))
     assert abs((datetime.now(timezone.utc) - t).total_seconds()) < 5
+
+
+# ---------------------------------------------------------------- run alongside the votes
+
+def test_speculation_only_when_nothing_but_confidence_could_escalate(monkeypatch):
+    monkeypatch.setattr(nodes, "get_settings", lambda: dataclasses.replace(get_settings(), abuse_investigator=True))
+    from returnguard.models import Decision
+    from returnguard.policy.loader import load_policy
+    rules = load_policy()
+    d = Decision.model_validate(DECISION)
+    base = {**_state(), "tier": 2, "policy": {"lines": [{"return_line_id": "RC5-R1", "condition": "damaged"}]}}
+    assert nodes._speculate_investigation(base, d, rules) is True
+    assert nodes._speculate_investigation({**base, "risk_score": 0.9}, d, rules) is False      # risk forces a person
+    assert nodes._speculate_investigation({**base, "tier": 3}, d, rules) is False
+    zero = Decision.model_validate({**DECISION, "lines": [{**DECISION["lines"][0], "refund_amount": 0.0,
+                                                          "resolution": "deny", "denial_reason_code": "final_sale"}]})
+    assert nodes._speculate_investigation(base, zero, rules) is False
+
+
+def test_gate_runs_votes_and_investigation_together(monkeypatch, wired):
+    async def slow_vote(state, task, ctx, out):
+        await asyncio.sleep(0.15)
+        return None, {}                                  # one vote attempt, then the loop stops
+
+    async def slow_investigation(state, speculative=False):
+        assert speculative
+        await asyncio.sleep(0.3)
+        return {"investigation": {"status": "done", "escalate": True, "pattern": "wardrobing",
+                                  "abuse_signal": "strong"}, "cost_usd": 0.001}
+
+    async def noop(*a, **k):
+        return False
+
+    monkeypatch.setattr(nodes, "_llm", slow_vote)
+    monkeypatch.setattr(nodes, "_run_investigation", slow_investigation)
+    monkeypatch.setattr(nodes.db, "set_case", noop)
+    monkeypatch.setattr(nodes.db, "kill_switch_on", noop)
+    state = {**_state(), "tier": 2, "attempts": 0, "evidence": {},
+             "policy": {"lines": [{"return_line_id": "RC5-R1", "reason_code": "damaged", "condition": "damaged",
+                                   "max_refundable": 40.0}], "order_refundable_balance": 40.0,
+                        "total_max_refundable": 40.0}}
+    import time
+    t0 = time.perf_counter()
+    out = asyncio.run(nodes.confidence_gate(state))
+    assert time.perf_counter() - t0 < 0.42                 # together, not 0.15 + 0.3 in a row
+    assert out["investigation"]["escalate"] and out["cost_usd"] >= 0.001
+    assert "abuse" not in " ".join(out["escalation_reasons"])   # the gate itself never applies it
+
+
+def test_investigate_node_applies_a_precomputed_verdict_without_running_again(wired, monkeypatch):
+    async def never(*a, **k):
+        raise AssertionError("must not run the investigation twice")
+
+    monkeypatch.setattr(nodes, "_run_investigation", never)
+    pre = {"status": "done", "escalate": True, "pattern": "false_not_received", "abuse_signal": "strong"}
+    out = asyncio.run(nodes.investigate({**_state(), "investigation": pre}))
+    assert out["route"] == "human" and "false not received" in out["escalation_reasons"][0]
+    clear = asyncio.run(nodes.investigate({**_state(), "investigation": {"status": "not_triggered"}}))
+    assert clear == {}

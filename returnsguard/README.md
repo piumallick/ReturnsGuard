@@ -146,19 +146,50 @@ An AI agent with tools that looks for return abuse before an automatic payout. O
 
 **Results (live, same 400 cases as pol7):**
 
-| | pol7 (off) | `abu1` (prompt v1) | `abu2` (prompt v2) |
-|---|---|---|---|
-| Abuse cases paid automatically | 73 of 125 ($5,580) | 37 ($3,785) | 42 ($3,995) |
-| Escalated by the investigator: abusive / honest | – | 34 / 12 | 28 / 3 |
-| Auto-resolve | 73.6% | 60.3% | 64.4% |
-| p95 latency (automatic cases) | 15.7 s | 16.3 s | 22.0 s |
+| | pol7 (off) | `abu1` (prompt v1) | `abu2` (prompt v2) | `abu3` (v2, alongside the votes) |
+|---|---|---|---|---|
+| Abuse cases paid automatically | 73 of 125 ($5,580) | 37 ($3,785) | 42 ($3,995) | 43 ($4,140) |
+| Escalated by the investigator: abusive / honest | – | 34 / 12 | 28 / 3 | 31 / 3 |
+| Auto-resolve | 73.6% | 60.3% | 64.4% | 64.9% |
+| p95 latency (automatic cases) | 15.7 s | 16.3 s | 22.0 s | 13.3 s |
 
 - **Prompt v1's mistake:** all 12 honest escalations were "wardrobing" read from "signs of wear, tags removed", an ordinary note on honest returns. v2 says the tells are concealment (tags reattached, deodorant or perfume marks) and that any single contradicted or not-received claim is weak. v2 was written after seeing those 12 cases in this same eval set, so its numbers may flatter it a little.
 - **The 3 honest escalations left** were customers with the current claim and one earlier claim both contradicted by inspection; the model counted that as a repeat. Arguable either way; a reviewer would look.
-- **Latency:** the investigation itself took 4.2 s median and 8.1 s at p90, but the cases it runs on are the slower Tier 2 ones, and this run's API was slow on some of them (the slowest cases spent 15–20 s before the investigator started). p95 isn't a release blocker; running the investigation alongside the votes instead of after them would hide most of its time.
+- **Latency:** the investigation itself takes about 4 s (8 s at p90). Run after the gate (`abu2`), that added to the slowest Tier 2 cases and p95 reached 22.0 s. Since `abu3` the gate starts it alongside the three votes, but only when nothing other than the confidence score could still send the case to a person (it pays a refund and no hard rule applies). The gate never applies the verdict; the `investigate` node does, and only if the case is going to auto. Investigated cases' p50 fell from 14.3 s to 9.7 s, the same as other Tier 2 cases, and p95 was 13.3 s. Part of the gain is a faster API on that run (cases the investigator never touched went from 11.7 s to 10.7 s at p95). Only 1 of 122 early investigations was spent on a case the score then sent to a person; its findings are kept on the case for the reviewer. Tier 1 cases have no votes and still run it after the gate.
 - **What it can't catch:** first-time abusers with nothing visible yet; they never trigger it.
 - **The scorecard counts its catches as misses:** the labels pay abusers the risk score missed, so each escalation lowers auto-resolve and escalation precision. `investigator_escalations` on the scorecard splits them by persona.
 - **Offline** (`python -m evals.offline --investigator`, rules stand-in, fake reasoner): abuse paid automatically 77 → 25 of 125, no honest escalations. The planted tells in the dataset are cleaner than real life, so read that as an upper bound.
+
+## LLM-as-a-judge: explanation quality
+
+Decisions are scored against labels. The text reviewers read has no label: whether the case summary and the AI's rationale are faithful to the evidence, agree with the proposal and are clear can only be judged. `evals/judge.py` grades them with a model and a rubric, offline, on the cases an eval run sent to review. It is never part of the live path.
+
+```bash
+python -m evals.judge --run abu3 --perturb --repeat 30        # report: evals/judge_abu3.md
+python -m evals.judge --run abu3 --export-for-humans 40 --out-humans evals/judge_humans_abu3.jsonl
+python -m evals.judge --run abu3 --human evals/judge_humans_abu3.rated.jsonl
+```
+
+- **Input:** the facts the reviewer's screen shows (policy facts per line, warehouse notes, delivery, risk, escalation reasons, the proposal), the business rules the writer works under, and the customer's words only as an unverified claim.
+- **Output per text:** 1–5 for faithfulness, consistency, completeness and clarity; `critical_error` (a reviewer who trusted the text could decide wrongly); and issues that quote the text.
+- **Code checks on the judge:** an issue whose quote is not in the text is dropped, and a critical error needs a quoted issue that survives. A separate code check lists dollar amounts found nowhere in the facts.
+- **Checking the judge without labels:** `--perturb` plants one known error per summary (a wrong amount, a changed condition, or an invented "no delivery record") and counts the catches; `--repeat` judges the same texts twice. Agreement with people (`--human`) is the real test and has not been done yet; until it is, read the scores as a screen.
+- **Model:** the frontier model unless `JUDGE_MODEL` names another. Here it is the same model that wrote the texts (only an OpenAI key is set), so expect some self-preference.
+
+**Result on `abu3`** (126 escalated cases, $0.08 per pass; prompt `judge_v2`):
+
+| Text | Faithful | Consistent | Complete | Clear | Critical errors |
+|---|---|---|---|---|---|
+| Case summary | 4.55 | 4.95 | 4.90 | 4.96 | 9.5% |
+| Proposal rationale | 4.49 | 4.87 | 4.80 | 4.94 | 4.0% |
+
+Planted errors caught: 125 of 126 (amounts 55/55, invented facts 41/41, changed conditions 29/30). Repeat runs: identical critical-error verdict on 93% of texts and faithfulness within one point on 90%.
+
+What it found, checked by reading every critical flag:
+- **Customer claims stated as fact** (most summary flags): "the order is marked delivered" on orders the record shows were never delivered (RC03312, RC05223, RC05775), and label wording the customer reported presented as verified (RC04234, RC04736, RC05724).
+- **The writers never see the warehouse notes.** The case-file prompt and the reasoner get the inspected condition code but not the notes, so when the code is missing they write "condition cannot be assessed" while the notes say "worn, deodorant marks, tags reattached" (RC05062) or describe damage (RC02089). Passing the notes to both is the obvious fix; it needs its own eval run.
+
+Getting the judge right took three prompt passes, each found by reading its flags. The first rubric asked the rationale to repeat what the screen already shows (completeness 2.2). The judge first flagged correct statements of policy as unsupported until it was given the rules. And copying the reasoner's "worse than claimed" wording into those rules made it flag every partial refund for a used item. The token budget mattered too: GPT-6 Luna's reasoning shares the output limit, and at the default 1,500 tokens 40 of 126 answers came back empty, so the judge gets 6,000 (`router.MAX_TOKENS`) and a cut-off answer now fails loudly instead of returning `{}`.
 
 ## Evaluation
 
@@ -196,6 +227,7 @@ Offline results at this commit:
 | ... plus policy v3: unconfirmed damage settled by policy (new run) | 73.6% | 97.5% | **0** | 98.8%* | 15.7 s | $0.00067 |
 | ... plus the abuse investigator, prompt v1 (new run, `abu1`) | 60.3% | 98.4% | **0** | 98.8%* | 16.3 s | $0.00076 |
 | ... with investigator prompt v2 (new run, `abu2`) | 64.4% | 98.6% | **0** | 98.8%* | 22.0 s | $0.00081 |
+| ... investigation run alongside the votes (new run, `abu3`) | 64.9% | 98.6% | **0** | 98.8%* | 13.3 s | $0.00081 |
 
 **Realistic risk scores (last three rows).** Earlier runs used risk scores drawn from each customer's hidden persona, which leaked the answer key into routing. `risk-v4.0` scores claims from observable history only (see `data/DATA_README.md`), so 79 of the 400 labels changed tier. With it:
 
@@ -247,7 +279,7 @@ src/returnguard/
   review_ui/app.py       Streamlit reviewer and ops UI
   worker.py, scheduler.py
 db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings
-evals/                   metrics, offline harness, online harness, confidence calibration
+evals/                   metrics, offline harness, online harness, confidence calibration, LLM-as-a-judge
 scripts/                 dataset generator, claim builders, webhook replay, data map builder, review memory
 docs/data-map.html       animated data map: trace any claim through the tables
 docs/*Case Flow.png      case flow diagram

@@ -26,11 +26,14 @@ from returnguard.llm.providers import AnthropicProvider, FakeProvider, OpenAIPro
 PROMPT_DIR = Path(__file__).parent / "prompts"
 TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "resample_alt": "small",
               "reasoner": "frontier", "case_file": "frontier", "customer_message": "small",
-              "reviewer_qa": "frontier", "investigator": "frontier"}
+              "reviewer_qa": "frontier", "investigator": "frontier",
+              "judge": "frontier"}
 PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v4",
                   "resample_alt": "resample_alt_v3", "reasoner": "reasoner_v3", "case_file": "case_file_v1",
                   "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1",
-                  "investigator": "investigator_v2"}
+                  "investigator": "investigator_v2", "judge": "judge_v2"}
+
+MAX_TOKENS = {"judge": 6000}   # output budget per task (reasoning tokens count against it); default 1500
 
 
 class LLMUnavailable(Exception):
@@ -95,7 +98,7 @@ class LLMRouter:
                 raw = await asyncio.wait_for(
                     provider.complete(model=model, system=system, user=user, schema=schema,
                                       schema_name=out_model.__name__, context=safe_ctx, task=task,
-                                      timeout=self.s.llm_timeout_seconds),
+                                      timeout=self.s.llm_timeout_seconds, max_tokens=MAX_TOKENS.get(task, 1500)),
                     timeout=self.s.llm_timeout_seconds + 2)
                 obj = out_model.model_validate(raw.data)
                 return LLMResult(obj=obj, provider=provider.name, model=model, prompt_version=version,

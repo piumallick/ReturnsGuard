@@ -477,8 +477,8 @@ def investigation_panel(inv: dict | None) -> None:
     st.markdown(f"<div class='rg-why'><b>{head}</b><div>{e(inv.get('summary') or '')}</div>"
                 + (f"<ul>{ev}</ul>" if ev else "") + "</div>", unsafe_allow_html=True)
     st.caption(f"An AI agent checked this customer's earlier claims and deliveries ({inv.get('tool_calls', 0)} "
-               "lookups) before the case would have been paid automatically. It can only send a case to you; "
-               "the proposal below is unchanged. Decide on the evidence, as for any case.")
+               "lookups). It can only send a case to you; the proposal below is unchanged. Decide on the "
+               "evidence, as for any case.")
 
 
 left, right = st.columns([3, 2], gap="large")
