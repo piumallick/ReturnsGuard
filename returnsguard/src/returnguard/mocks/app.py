@@ -21,6 +21,8 @@ from pathlib import Path
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from returnguard.mocks.history import CustomerHistory
+
 DATA = Path(os.getenv("DATA_DIR", "./data"))
 READ_KEY = os.getenv("EXTERNAL_READ_KEY", "dev-read-key")
 WRITE_KEY = os.getenv("EXTERNAL_WRITE_KEY_MOCK", os.getenv("EXTERNAL_WRITE_KEY") or "dev-write-key")
@@ -79,6 +81,7 @@ class Store:
 
 
 S = Store()
+H = CustomerHistory(DATA)
 
 
 @app.middleware("http")
@@ -133,6 +136,37 @@ def return_history(customer_id: str, days: int = 90):
     seg = S.customers.get(customer_id, {}).get("segment")
     return {"customer_id": customer_id, "returns_total": len(rows), "not_received_claims": inr,
             "segment": seg, "window_days": days, "as_of": _now()}
+
+
+def _before(before: str) -> datetime:
+    try:
+        return datetime.fromisoformat(before)
+    except ValueError as exc:
+        raise HTTPException(422, "before must be an ISO-8601 time") from exc
+
+
+@app.get("/store/customers/{customer_id}/profile")
+def customer_profile(customer_id: str, before: str):
+    """Account and claim counts as of `before` (the claim's own time): never later history."""
+    p = H.profile(customer_id, _before(before))
+    if p is None:
+        raise HTTPException(404, "customer not found")
+    return {**p, "as_of": before}
+
+
+@app.get("/store/customers/{customer_id}/claims")
+def customer_claims(customer_id: str, before: str, limit: int = 10, reason: str | None = None):
+    """Earlier claims with what the warehouse found. Customer notes are not returned."""
+    return {"customer_id": customer_id, "claims": H.prior_claims(customer_id, _before(before), min(limit, 20), reason),
+            "as_of": before}
+
+
+@app.get("/store/customers/{customer_id}/orders/{order_id}/delivery")
+def delivery(customer_id: str, order_id: str):
+    d = H.delivery_record(customer_id, order_id)
+    if d is None:
+        raise HTTPException(404, "order not found for this customer")
+    return d
 
 
 @app.post("/store/returns/close")

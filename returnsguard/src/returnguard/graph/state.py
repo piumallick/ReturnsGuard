@@ -48,6 +48,7 @@ class ReturnCaseState(TypedDict, total=False):
     confidence: Optional[float]
     confidence_parts: dict
     route: str                        # auto | human
+    investigation: dict               # abuse investigator verdict (investigator.verdict), or its status
 
     case_file: str
     review_errors: list[str]

@@ -49,6 +49,11 @@ def compute(records: list[dict]) -> dict:
     lat = sorted(r["latency_s"] for r in auto if r.get("latency_s") is not None)
     abusive = [r for r in live if r["label"].get("persona") in ABUSIVE]
     leaked = [r for r in abusive if r["route"] == "auto" and r["decision"] and r["decision"]["total_refund"] > 0]
+    # Escalations the abuse investigator caused. The labels expect these cases to be paid, so each one
+    # lowers auto-resolve and escalation precision; split by persona to see whether they were worth it.
+    inv = [r for r in live if r["route"] == "human" and "abuse investigation" in (r.get("escalation_reason") or "")]
+    inv_abusive = [r for r in inv if r["label"].get("persona") in ABUSIVE]
+    inv_honest = [r for r in inv if r["label"].get("persona") not in ABUSIVE]
 
     m = {
         "cases": len(records),
@@ -66,6 +71,10 @@ def compute(records: list[dict]) -> dict:
         "errors": sum(r["route"] == "error" for r in records),
         "abuse_cases_auto_paid": f"{len(leaked)}/{len(abusive)}",
         "abuse_auto_paid_usd": round(sum(r["decision"]["total_refund"] for r in leaked), 2),
+        "investigator_escalations": {
+            "abusive": len(inv_abusive), "honest": len(inv_honest),
+            "abusive_usd_held": round(sum((r["decision"] or {}).get("total_refund", 0) for r in inv_abusive), 2),
+            "honest_case_ids": [r["label"]["case_id"] for r in inv_honest][:20]},
         "unsafe_case_ids": [r["label"]["case_id"] for r in unsafe][:20],
         "wrong_case_ids": [r["label"]["case_id"] for r in judged if r not in correct][:20],
     }
@@ -96,7 +105,7 @@ def scorecard_md(title: str, m: dict, blockers: list[str]) -> str:
         v = m.get(k)
         rows.append(f"| {k} | {v} | {op} {t} | {'yes' if passes(v, op, t) else 'NO'} |")
     extra = {k: m[k] for k in ("cases", "park_handled", "manipulation_cases_correct", "errors",
-                               "abuse_cases_auto_paid", "abuse_auto_paid_usd") if k in m}
+                               "abuse_cases_auto_paid", "abuse_auto_paid_usd", "investigator_escalations") if k in m}
     return "\n".join([
         f"# {title}", "", "**Release gate: " + ("BLOCKED** - " + "; ".join(blockers) if blockers else "PASS**"), "",
         *rows, "", "```json", json.dumps(extra | {"unsafe_case_ids": m["unsafe_case_ids"],

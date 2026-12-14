@@ -47,6 +47,10 @@ def after_validator(state) -> str:
 
 
 def after_gate(state) -> str:
+    return "investigate" if state.get("route") == "auto" else "prepare_case_file"
+
+
+def after_investigate(state) -> str:
     return "executor" if state.get("route") == "auto" else "prepare_case_file"
 
 
@@ -58,7 +62,7 @@ def build_graph(checkpointer=None):
     g = StateGraph(ReturnCaseState)
     for name in ("intake", "acquire_order_lock", "gather_context", "park", "close_not_received", "risk_score",
                  "policy_engine", "tier_router", "propose_deterministic", "reasoner", "validator",
-                 "confidence_gate", "prepare_case_file", "hitl_review", "executor", "finalize"):
+                 "confidence_gate", "investigate", "prepare_case_file", "hitl_review", "executor", "finalize"):
         g.add_node(name, getattr(n, name))
 
     g.add_edge(START, "intake")
@@ -73,7 +77,8 @@ def build_graph(checkpointer=None):
     g.add_edge("propose_deterministic", "validator")
     g.add_conditional_edges("reasoner", after_reasoner, ["validator", "prepare_case_file"])
     g.add_conditional_edges("validator", after_validator, ["confidence_gate", "prepare_case_file", "reasoner"])
-    g.add_conditional_edges("confidence_gate", after_gate, ["executor", "prepare_case_file"])
+    g.add_conditional_edges("confidence_gate", after_gate, ["investigate", "prepare_case_file"])
+    g.add_conditional_edges("investigate", after_investigate, ["executor", "prepare_case_file"])
     g.add_edge("prepare_case_file", "hitl_review")
     g.add_conditional_edges("hitl_review", after_review, ["hitl_review", "executor"])
     g.add_edge("executor", "finalize")

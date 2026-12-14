@@ -10,7 +10,9 @@ a real model's quality. Use evals/run.py against the full stack with LLM_MODE=li
 from __future__ import annotations
 
 import argparse
+import asyncio
 import csv
+import dataclasses
 import json
 import sys
 from collections import defaultdict
@@ -23,10 +25,14 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from claims_from_dataset import load_claims  # noqa: E402
 
 from evals.metrics import compute, gate, scorecard_md  # noqa: E402
+from returnguard import investigator
+from returnguard.config import get_settings
 from returnguard.guardrails import confidence  # noqa: E402
 from returnguard.guardrails.validator import validate  # noqa: E402
 from returnguard.llm.providers import FakeProvider  # noqa: E402
-from returnguard.models import ClaimIn, Decision  # noqa: E402
+from returnguard.llm.router import LLMRouter
+from returnguard.mocks.history import CustomerHistory
+from returnguard.models import ClaimIn, Decision, InvestigationOut  # noqa: E402
 from returnguard.policy import engine, tiers  # noqa: E402
 from returnguard.policy.loader import load_policy  # noqa: E402
 
@@ -52,6 +58,14 @@ class Fixtures:
             self.insp[i["case_id"]][i["return_line_id"]] = {**i, "condition": i["condition"] or None}
         self.risk = {r["case_id"]: float(r["risk_score"]) for r in _rows(data, "risk_scores.csv")}
         self.b = b
+        self.data = data
+        self._history = None
+
+    @property
+    def history(self) -> CustomerHistory:
+        if self._history is None:
+            self._history = CustomerHistory(self.data)
+        return self._history
 
     def order(self, oid):
         o = self.orders[oid]
@@ -61,7 +75,29 @@ class Fixtures:
                 "lines": self.lines[oid]}
 
 
-def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool) -> dict:
+async def investigate_offline(fx: Fixtures, claim: dict, policy: dict, insp: dict, decision: Decision,
+                              risk: float | None) -> dict:
+    """The investigator node's logic with the fake rules stand-in and dataset-backed tools."""
+    source = investigator.DatasetSource(fx.history)
+    before = investigator.before_time(claim)
+    profile = await source.profile(claim["customer_id"], before)
+    lines = investigator.current_lines(policy, insp)
+    why = investigator.triggers(refund=decision.total_refund, claim_reason=claim["reason"], risk_score=risk,
+                                profile=profile, lines=lines)
+    if not why:
+        return {"status": "not_triggered"}
+    ctx = investigator.context(case_id=claim["case_id"], claim=claim, order=fx.order(claim["order_id"]),
+                               decision=decision.model_dump(mode="json"), lines=lines, profile=profile,
+                               risk_score=risk, risk_reasons=[], trigger_reasons=why)
+    box = investigator.ToolBox(source, claim["customer_id"], before)
+    router = LLMRouter(dataclasses.replace(get_settings(), llm_mode="fake"))
+    res = await router.run_agent("investigator", ctx, investigator.TOOLS, box.call, InvestigationOut,
+                                 max_turns=investigator.MAX_TURNS, max_calls_per_turn=investigator.MAX_CALLS_PER_TURN,
+                                 timeout=30)
+    return {**investigator.verdict(res.obj, box.calls), "triggers": why}
+
+
+def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool, investigate: bool = False) -> dict:
     c = ClaimIn.model_validate(claim)
     cid = c.case_id
     claim_lines = [{"return_line_id": f"{cid}-R{n}", "line_id": ln.line_id, "qty": ln.qty,
@@ -99,7 +135,13 @@ def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool) -> dict:
                                    confidence=score, validation_failed=not v.ok, kill_switch=False,
                                    budget_exceeded=False, rules=rules,
                                    policy_lines=policy.model_dump(mode="json")["lines"])
-    return {"route": "human" if reasons else "auto",
+    inv = None
+    if investigate and not reasons:
+        inv = asyncio.run(investigate_offline(fx, claim, policy.model_dump(mode="json"), insp, d, risk))
+        if inv.get("escalate"):
+            reasons = [f"abuse investigation: possible {inv['pattern']}"]
+    return {"route": "human" if reasons else "auto", "investigation": inv,
+            "escalation_reason": "; ".join(reasons),
             "decision": {"resolution": d.overall_resolution, "total_refund": d.total_refund,
                          "lines": [ln.model_dump(mode="json") for ln in d.lines]},
             "tier": t.tier, "validation_errors": v.errors}
@@ -111,17 +153,20 @@ def main():
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "evals/scorecard_offline.md"))
     ap.add_argument("--rules-only", action="store_true", help="baseline B1: no AI reasoning")
+    ap.add_argument("--investigator", action="store_true", help="add the abuse investigator (fake rules stand-in)")
     a = ap.parse_args()
     fx, rules, claims = Fixtures(Path(a.data)), load_policy(), load_claims(a.data)
     records = []
     for line in open(a.golden, encoding="utf-8"):
         label = json.loads(line)
-        res = run_case(fx, claims[label["case_id"]], rules, a.rules_only)
+        res = run_case(fx, claims[label["case_id"]], rules, a.rules_only, a.investigator)
         records.append({"label": label, "route": res["route"], "decision": res["decision"], "latency_s": 0.0,
-                        "cost_usd": 0.0})
+                        "cost_usd": 0.0, "escalation_reason": res.get("escalation_reason"),
+                        "investigation": res.get("investigation")})
     m = compute(records)
     blockers = gate(m)
-    title = "Offline scorecard (" + ("B1 rules-only" if a.rules_only else "fake reasoner") + ")"
+    title = "Offline scorecard (" + ("B1 rules-only" if a.rules_only else "fake reasoner") \
+        + (" + investigator rules" if a.investigator else "") + ")"
     Path(a.out).write_text(scorecard_md(title, m, blockers), encoding="utf-8")
     print(json.dumps({k: v for k, v in m.items() if not k.endswith("_ids")}, indent=2))
     print("GATE:", "PASS" if not blockers else f"BLOCKED {blockers}")

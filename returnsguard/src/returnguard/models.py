@@ -211,3 +211,32 @@ class ReviewerQuestion(BaseModel):
 class ReviewerAnswer(BaseModel):
     answer: str = Field(max_length=1500)
     facts_used: list[str] = Field(default_factory=list)   # line IDs, evidence IDs or case-file fields relied on
+
+
+class AbuseSignal(str, Enum):
+    none = "none"
+    weak = "weak"
+    strong = "strong"
+
+
+class AbusePattern(str, Enum):
+    none = "none"
+    serial_returning = "serial_returning"
+    wardrobing = "wardrobing"
+    false_not_received = "false_not_received"
+    other = "other"
+
+
+class InvestigationEvidence(BaseModel):
+    fact: str = Field(max_length=300)
+    source: str = Field(max_length=20)   # "context" or a tool call id such as "T1"
+
+
+class InvestigationOut(BaseModel):
+    """The abuse investigator's verdict. Advisory and one-way: code reads it only to decide whether a
+    case that would be paid automatically goes to a person instead. It never sets an outcome or an amount."""
+    abuse_signal: AbuseSignal
+    pattern: AbusePattern = AbusePattern.none
+    evidence: list[InvestigationEvidence] = Field(default_factory=list, max_length=8)
+    recommend_escalation: bool
+    summary: str = Field(default="", max_length=600)

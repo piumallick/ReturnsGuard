@@ -61,6 +61,7 @@ The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%
 | | `propose_deterministic` / `reasoner` | Code / frontier model | Typed `Decision` per line with cited evidence |
 | | `validator` | Code | R-01 to R-09 plus EV-01; feeds errors back for up to 2 retries |
 | | `confidence_gate` | Code + small model | Composite score with fitted weights; Tier 2 gets 3 independent votes from two differently worded prompts, compared by refund amount, not label; hard rules override the score |
+| | `investigate` | Code + frontier model with tools | Off by default (`ABUSE_INVESTIGATOR=on`). Before an automatic payout, an agent checks the customer's earlier claims and deliveries; it can only send the case to a person (see below) |
 | Act | `prepare_case_file`, `hitl_review` | Frontier model + human | Approve, edit (re-validated) or reject; 24 h SLA. The reviewer can ask the AI about the case ("why 50% and not 70%?"); answers use the same masked case file, are audited and never acted on |
 | | `executor` | Small model + validator | Drafts the customer's outcome message and checks it against the decision (CM rules: exact amounts, no promises, no internal terms); falls back to a template after 2 failed drafts. Then decision, outbox rows (message last) and audit event in one transaction |
 | | relay | Code | Re-checks the balance, uses idempotency keys, runs the saga, sends the customer message only after the refund succeeds, releases the lock |
@@ -133,6 +134,32 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 - **No tool decides anything.** No tool approves, edits or rejects a case, or touches the kill switch: decisions stay with a named person in the review UI.
 - **Masked output.** Results are PII-masked, and the raw claim (untrusted customer text) is never returned, so it can't steer the client's model.
 
+## Abuse investigator
+
+An AI agent with tools that looks for return abuse before an automatic payout. Off by default; `ABUSE_INVESTIGATOR=on` turns it on (`src/returnguard/investigator.py`, node `investigate`).
+
+- **When it runs:** only on cases the gate would pay automatically, and only when a cheap check in code fires: earlier claims, an inspection that contradicts the claim, tags reattached, a not-received claim, or risk 0.3 or more. Otherwise there is no AI call. In the eval it ran on 135 of the 268 cases the gate would have paid.
+- **What it can do:** for up to 4 turns, call two read-only tools: `prior_claims` (the customer's earlier claims with the warehouse's findings) and `delivery_record` (the carrier record for one of their orders), then `submit` a typed verdict. Both tools answer as of the claim's own time, so later history never leaks in, and neither returns the customer's notes.
+- **What it cannot do:** approve, deny or change an amount. Code reads one thing from the verdict: whether the case goes to a person. Evidence must cite a tool call that really happened or `context`; uncited evidence is dropped, and an escalation with no evidence left is ignored. Reviewers see an "Abuse investigation" box with the pattern, summary and evidence; the proposal is unchanged and only a person may deny.
+- **If it fails** (provider down, timeout, bad output, cost cap) the case goes on as it would have without it, and the failure is audited. It is an extra check on cases that already passed every guardrail, so failing closed would turn an outage into a flood of escalations.
+- **Providers:** OpenAI through the Responses API (GPT-6 models refuse function tools with reasoning on in Chat Completions), Anthropic tool use as the backup, and a rules stand-in for offline runs and tests.
+
+**Results (live, same 400 cases as pol7):**
+
+| | pol7 (off) | `abu1` (prompt v1) | `abu2` (prompt v2) |
+|---|---|---|---|
+| Abuse cases paid automatically | 73 of 125 ($5,580) | 37 ($3,785) | 42 ($3,995) |
+| Escalated by the investigator: abusive / honest | – | 34 / 12 | 28 / 3 |
+| Auto-resolve | 73.6% | 60.3% | 64.4% |
+| p95 latency (automatic cases) | 15.7 s | 16.3 s | 22.0 s |
+
+- **Prompt v1's mistake:** all 12 honest escalations were "wardrobing" read from "signs of wear, tags removed", an ordinary note on honest returns. v2 says the tells are concealment (tags reattached, deodorant or perfume marks) and that any single contradicted or not-received claim is weak. v2 was written after seeing those 12 cases in this same eval set, so its numbers may flatter it a little.
+- **The 3 honest escalations left** were customers with the current claim and one earlier claim both contradicted by inspection; the model counted that as a repeat. Arguable either way; a reviewer would look.
+- **Latency:** the investigation itself took 4.2 s median and 8.1 s at p90, but the cases it runs on are the slower Tier 2 ones, and this run's API was slow on some of them (the slowest cases spent 15–20 s before the investigator started). p95 isn't a release blocker; running the investigation alongside the votes instead of after them would hide most of its time.
+- **What it can't catch:** first-time abusers with nothing visible yet; they never trigger it.
+- **The scorecard counts its catches as misses:** the labels pay abusers the risk score missed, so each escalation lowers auto-resolve and escalation precision. `investigator_escalations` on the scorecard splits them by persona.
+- **Offline** (`python -m evals.offline --investigator`, rules stand-in, fake reasoner): abuse paid automatically 77 → 25 of 125, no honest escalations. The planted tells in the dataset are cleaner than real life, so read that as an upper bound.
+
 ## Evaluation
 
 ```bash
@@ -167,6 +194,8 @@ Offline results at this commit:
 | ... plus the no-condition rule and weights refitted on both runs (new run) | 66.8% | 90.1% | **1** | 98.8%* | 15.8 s | $0.00065 |
 | ... plus policy v2: partial amount fixed by policy (new run) | 72.0% | 94.8% | **0** | 98.8%* | 14.3 s | $0.00065 |
 | ... plus policy v3: unconfirmed damage settled by policy (new run) | 73.6% | 97.5% | **0** | 98.8%* | 15.7 s | $0.00067 |
+| ... plus the abuse investigator, prompt v1 (new run, `abu1`) | 60.3% | 98.4% | **0** | 98.8%* | 16.3 s | $0.00076 |
+| ... with investigator prompt v2 (new run, `abu2`) | 64.4% | 98.6% | **0** | 98.8%* | 22.0 s | $0.00081 |
 
 **Realistic risk scores (last three rows).** Earlier runs used risk scores drawn from each customer's hidden persona, which leaked the answer key into routing. `risk-v4.0` scores claims from observable history only (see `data/DATA_README.md`), so 79 of the 400 labels changed tier. With it:
 
@@ -207,12 +236,14 @@ src/returnguard/
   precedents.py          similar past cases for reviewers (profile, index, search)
   mcp_server.py          read-only MCP server (Claude Code: .mcp.json)
   review_memory.py       reviewer-correction memory (record, patterns); never read by the AI
+  investigator.py        abuse investigator: tools, trigger, citation check, one-way verdict
   policy/                engine.py, tiers.py, loader.py, preview.py, policy_v1.yaml to policy_v3.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
   execution/             lock, effects, outbox, relay, saga
   tools/                 typed async clients with retry and circuit breaker
   mocks/app.py           store, payments, WMS and risk, backed by the dataset, with fault injection
+  mocks/history.py       a customer's earlier claims as of a given time (mock store API and offline eval)
   review_ui/app.py       Streamlit reviewer and ops UI
   worker.py, scheduler.py
 db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings

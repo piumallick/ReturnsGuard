@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from langgraph.types import interrupt
 
-from returnguard import customer_message, db, precedents, review_memory
+from returnguard import customer_message, db, investigator, precedents, review_memory
 from returnguard.config import get_settings
 from returnguard.execution import lock
 from returnguard.execution.outbox import commit_decision
@@ -24,6 +24,7 @@ from returnguard.models import (
     Decision,
     InjectionVerdict,
     IntakeFacts,
+    InvestigationOut,
     PolicyResult,
     ResampleVote,
     ReviewAction,
@@ -342,6 +343,62 @@ async def confidence_gate(state):
             "escalation_reasons": reasons}
 
 
+# ---------------------------------------------------------------- 7b. abuse investigation
+
+async def investigate(state):
+    """One-way check before an automatic payout (investigator.py). It can send the case to a person;
+    it never changes the decision. Off unless ABUSE_INVESTIGATOR=on."""
+    s = get_settings()
+    if not s.abuse_investigator or state.get("route") != "auto" or not state.get("decision"):
+        return {}
+    case_id, claim = state["case_id"], state["claim"]
+    decision = Decision.model_validate(state["decision"])
+    before = investigator.before_time(claim)
+    source = investigator.ApiSource(read_client())
+    try:
+        profile = await source.profile(claim["customer_id"], before)
+    except Exception:  # noqa: BLE001  no profile: the other triggers still apply
+        profile = None
+    lines = investigator.current_lines(state["policy"], state.get("inspections", {}))
+    why = investigator.triggers(refund=decision.total_refund, claim_reason=claim["reason"],
+                                risk_score=state.get("risk_score"), profile=profile, lines=lines)
+    if not why:
+        return {"investigation": {"status": "not_triggered"}}
+    ctx = investigator.context(case_id=case_id, claim=claim, order=state.get("order", {}),
+                               decision=state["decision"], lines=lines, profile=profile,
+                               risk_score=state.get("risk_score"), risk_reasons=state.get("risk_reasons", []),
+                               trigger_reasons=why)
+    router = get_router()
+    try:
+        budget.check(state.get("cost_usd", 0.0), s.case_cost_cap_usd, router.estimate("investigator", ctx) * 3)
+    except budget.BudgetExceeded as exc:
+        await db.audit(case_id, "abuse_investigation", {"status": "skipped_budget", "error": str(exc)})
+        return {"investigation": {"status": "skipped_budget"}}
+    box = investigator.ToolBox(source, claim["customer_id"], before)
+    try:
+        with span("llm.investigator", case_id=case_id):
+            res = await router.run_agent("investigator", ctx, investigator.TOOLS, box.call, InvestigationOut,
+                                         max_turns=investigator.MAX_TURNS,
+                                         max_calls_per_turn=investigator.MAX_CALLS_PER_TURN,
+                                         timeout=s.investigator_timeout_seconds)
+    except LLMUnavailable as exc:
+        # Fail open: the case goes on exactly as it would have without the investigator.
+        await db.audit(case_id, "abuse_investigation", {"status": "unavailable", "error": str(exc)[:300],
+                                                        "tool_calls": investigator.audit_calls(box.calls)})
+        return {"investigation": {"status": "unavailable"}}
+    v = {**investigator.verdict(res.obj, box.calls), "triggers": why, "model": res.model}
+    await db.audit(case_id, "abuse_investigation", {**{k: v[k] for k in ("escalate", "abuse_signal", "pattern",
+                                                                          "uncited_evidence_dropped", "triggers")},
+                                                    "tool_calls": investigator.audit_calls(box.calls)})
+    out = {"investigation": v, "cost_usd": res.cost_usd,
+           "versions": {"investigator_prompt": res.prompt_version, "investigator_model": res.model}}
+    if v["escalate"]:
+        out["route"] = "human"
+        out["escalation_reasons"] = [(f"abuse investigation: possible {v['pattern'].replace('_', ' ')} "
+                                      f"({v['abuse_signal']} signal); a person must decide")]
+    return out
+
+
 # ---------------------------------------------------------------- 8. human review
 
 async def prepare_case_file(state):
@@ -360,7 +417,8 @@ async def prepare_case_file(state):
                                                           "reasons": state.get("risk_reasons", [])},
                  "confidence": state.get("confidence"), "confidence_parts": state.get("confidence_parts"),
                  "manipulation_flagged": state.get("manipulation_flagged", False),
-                 "intake_facts": state.get("facts"), "tier": state.get("tier")}
+                 "intake_facts": state.get("facts"), "tier": state.get("tier"),
+                 "investigation": state.get("investigation")}
     await db.set_case(state["case_id"], status="awaiting_review", case_file=case_file,
                       escalation_reason="; ".join(reasons)[:1000])
     await db.audit(state["case_id"], "escalated_to_human", {"reasons": reasons})

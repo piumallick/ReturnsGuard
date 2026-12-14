@@ -77,6 +77,16 @@ class ReadClient(_Base):
     async def get_return_history(self, customer_id: str):
         return await self._call("store", "GET", f"/store/customers/{customer_id}/returns", params={"days": 90})
 
+    async def get_customer_profile(self, customer_id: str, before: str):
+        return await self._call("store", "GET", f"/store/customers/{customer_id}/profile", params={"before": before})
+
+    async def get_prior_claims(self, customer_id: str, before: str, limit: int = 10, reason: str | None = None):
+        params = {"before": before, "limit": limit, **({"reason": reason} if reason else {})}
+        return await self._call("store", "GET", f"/store/customers/{customer_id}/claims", params=params)
+
+    async def get_delivery(self, customer_id: str, order_id: str):
+        return await self._call("store", "GET", f"/store/customers/{customer_id}/orders/{order_id}/delivery")
+
     async def get_risk(self, case_id: str, customer_id: str):
         return await self._call("risk", "GET", "/risk/score", params={"case_id": case_id, "customer_id": customer_id},
                                 attempts=2)

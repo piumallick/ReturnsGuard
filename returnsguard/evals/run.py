@@ -70,7 +70,7 @@ def classify(label: dict, cid: str, status: dict, latency: float | None) -> dict
         dec = {"resolution": res, "total_refund": total, "lines": lines}
     return {"label": label, "case_id": cid, "route": route, "decision": dec, "latency_s": latency,
             "cost_usd": float(status.get("cost_usd") or 0), "confidence": status.get("confidence"),
-            "tier": status.get("tier")}
+            "tier": status.get("tier"), "escalation_reason": status.get("escalation_reason")}
 
 
 async def rescore(http: httpx.AsyncClient, records: list[dict]) -> list[dict]:

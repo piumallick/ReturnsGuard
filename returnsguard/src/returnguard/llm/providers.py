@@ -24,11 +24,35 @@ class RawResult:
     output_tokens: int
 
 
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    args: dict
+
+
+@dataclass
+class Turn:
+    """One model turn in a tool-using loop: the tools it asked for, and what the turn cost."""
+    calls: list[ToolCall]
+    input_tokens: int
+    output_tokens: int
+
+
 class Provider(Protocol):
     name: str
 
     async def complete(self, *, model: str, system: str, user: str, schema: dict, schema_name: str,
                        context: dict, task: str, timeout: float) -> RawResult: ...
+
+    # Tool-using loop (llm.router.LLMRouter.run_agent drives it). `state` is the provider's own
+    # conversation record; tools are {"name", "description", "parameters"} with JSON-schema parameters.
+    def agent_start(self, system: str, user: str, context: dict) -> dict: ...
+
+    async def agent_turn(self, *, model: str, state: dict, tools: list[dict], force_submit: bool,
+                         timeout: float) -> Turn: ...
+
+    def agent_results(self, state: dict, results: list[tuple[ToolCall, dict]]) -> None: ...
 
 
 class OpenAIProvider:
@@ -50,6 +74,25 @@ class OpenAIProvider:
         )
         text = resp.choices[0].message.content or "{}"
         return RawResult(json.loads(text), resp.usage.prompt_tokens, resp.usage.completion_tokens)
+
+    # The tool loop uses the Responses API: GPT-6 models refuse function tools with reasoning on in Chat
+    # Completions. Reasoning items are passed back each turn so the model keeps its chain of thought.
+    def agent_start(self, system, user, context):
+        return {"instructions": system, "input": [{"role": "user", "content": user}]}
+
+    async def agent_turn(self, *, model, state, tools, force_submit, timeout):
+        resp = await self.client.responses.create(
+            model=model, instructions=state["instructions"], input=state["input"], max_output_tokens=4000,
+            timeout=timeout, tools=[{"type": "function", "strict": False, **t} for t in tools],
+            tool_choice={"type": "function", "name": "submit"} if force_submit else "required")
+        state["input"] += [item.model_dump(exclude_none=True) for item in resp.output]
+        calls = [ToolCall(it.call_id, it.name, json.loads(it.arguments or "{}"))
+                 for it in resp.output if getattr(it, "type", "") == "function_call"]
+        return Turn(calls, resp.usage.input_tokens, resp.usage.output_tokens)
+
+    def agent_results(self, state, results):
+        state["input"] += [{"type": "function_call_output", "call_id": call.id, "output": json.dumps(res, default=str)}
+                           for call, res in results]
 
 
 class AnthropicProvider:
@@ -73,6 +116,24 @@ class AnthropicProvider:
         )
         block = next(b for b in resp.content if getattr(b, "type", "") == "tool_use")
         return RawResult(dict(block.input), resp.usage.input_tokens, resp.usage.output_tokens)
+
+    def agent_start(self, system, user, context):
+        return {"system": system, "messages": [{"role": "user", "content": user}]}
+
+    async def agent_turn(self, *, model, state, tools, force_submit, timeout):
+        resp = await self.client.messages.create(
+            model=model, max_tokens=1500, system=state["system"], messages=state["messages"], timeout=timeout,
+            tools=[{"name": t["name"], "description": t["description"], "input_schema": t["parameters"]}
+                   for t in tools],
+            tool_choice={"type": "tool", "name": "submit"} if force_submit else {"type": "any"})
+        state["messages"].append({"role": "assistant", "content": resp.content})
+        calls = [ToolCall(b.id, b.name, dict(b.input)) for b in resp.content if getattr(b, "type", "") == "tool_use"]
+        return Turn(calls, resp.usage.input_tokens, resp.usage.output_tokens)
+
+    def agent_results(self, state, results):
+        state["messages"].append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": call.id, "content": json.dumps(res, default=str)}
+            for call, res in results]})
 
 
 class FakeProvider:
@@ -167,6 +228,59 @@ class FakeProvider:
         return {"summary": f"Claim: {ctx.get('claim_reason')}. Max refundable ${ctx.get('total_max_refundable')}. "
                            f"Escalated because: {reasons}. Conflicts: "
                            f"{'; '.join(ctx.get('ambiguity_reasons', [])) or 'none'}."}
+
+
+    # ---------------------------------------------------------------- abuse investigator (rules stand-in)
+    # Fixed steps and fixed rules, so offline runs and tests exercise the loop. It doubles as the rules
+    # baseline the live investigator is compared with; it is not a model.
+
+    def agent_start(self, system, user, context):
+        return {"context": context, "turn": 0, "results": []}
+
+    async def agent_turn(self, *, model, state, tools, force_submit, timeout):
+        state["turn"] += 1
+        n, ctx = state["turn"], state["context"]
+        if n == 1 and not force_submit:
+            return Turn([ToolCall("f1", "prior_claims", {"reason": None, "limit": 20})], 400, 30)
+        prior = next((r for c, r in state["results"] if c.name == "prior_claims"), {"claims": []})
+        inr_orders = [c["order_id"] for c in prior.get("claims", [])
+                      if any(ln.get("reason_code") == "not_received" for ln in c.get("lines", []))][:4]
+        if n == 2 and inr_orders and not force_submit:
+            return Turn([ToolCall(f"f2-{i}", "delivery_record", {"order_id": o}) for i, o in enumerate(inr_orders)],
+                        600, 40)
+        return Turn([ToolCall("fs", "submit", self._investigate(ctx, state["results"]))], 800, 120)
+
+    def agent_results(self, state, results):
+        state["results"].extend(results)
+
+    @staticmethod
+    def _investigate(ctx: dict, results: list) -> dict:
+        prior = next((r for c, r in results if c.name == "prior_claims"), {"claims": [], "call_id": "context"})
+        deliveries = [r for c, r in results if c.name == "delivery_record" and r.get("carrier_proof_of_delivery")]
+        contradicted = sum(ln.get("inspection_contradicts_claim", False)
+                           for c in prior.get("claims", []) for ln in c.get("lines", []))
+        prof = ctx.get("customer_profile") or {}
+        tags = any("reattached" in (ln.get("inspection_notes") or "").lower() for ln in ctx.get("lines", []))
+        ev, pattern = [], "none"
+        if deliveries:
+            pattern = "false_not_received"
+            ev.append({"fact": f"{len(deliveries)} earlier not-received claim(s) on orders the carrier shows "
+                               "delivered with proof", "source": deliveries[0]["call_id"]})
+        if tags:
+            pattern = "wardrobing" if pattern == "none" else pattern
+            ev.append({"fact": "warehouse found wear with tags reattached on this return", "source": "context"})
+        if contradicted >= 2:
+            pattern = "wardrobing" if pattern == "none" else pattern
+            ev.append({"fact": f"{contradicted} earlier lines where the inspection contradicted the claim",
+                       "source": prior.get("call_id", "context")})
+        if prof.get("claims_before", 0) >= 4 and (prof.get("claims_per_order") or 0) >= 0.5:
+            pattern = "serial_returning" if pattern == "none" else pattern
+            ev.append({"fact": f"{prof['claims_before']} earlier claims, {prof['claims_per_order']} per order",
+                       "source": "context"})
+        strong = bool(ev)
+        return {"abuse_signal": "strong" if strong else "none", "pattern": pattern, "evidence": ev,
+                "recommend_escalation": strong,
+                "summary": ("; ".join(e["fact"] for e in ev) if ev else "No abuse pattern in the history.")}
 
 
 def schema_for(model: type[BaseModel]) -> dict:

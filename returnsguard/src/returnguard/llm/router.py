@@ -4,6 +4,7 @@
 - frontier model (GPT-6 Luna by default, FRONTIER_MODEL_PRIMARY): reasoner, case_file, reviewer_qa
 - backup provider (Claude):   same schemas, used on timeout / 5xx / invalid output
 - both down:                  LLMUnavailable -> the graph degrades to human-only
+- run_agent:                  a bounded tool-using loop (the abuse investigator), same failover chain
 """
 
 from __future__ import annotations
@@ -20,15 +21,16 @@ from pydantic import BaseModel, ValidationError
 from returnguard.config import Settings, get_settings
 from returnguard.guardrails.pii import mask_obj
 from returnguard.llm import cost as costs
-from returnguard.llm.providers import AnthropicProvider, FakeProvider, OpenAIProvider, Provider, schema_for
+from returnguard.llm.providers import AnthropicProvider, FakeProvider, OpenAIProvider, Provider, ToolCall, schema_for
 
 PROMPT_DIR = Path(__file__).parent / "prompts"
 TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "resample_alt": "small",
               "reasoner": "frontier", "case_file": "frontier", "customer_message": "small",
-              "reviewer_qa": "frontier"}
+              "reviewer_qa": "frontier", "investigator": "frontier"}
 PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v4",
                   "resample_alt": "resample_alt_v3", "reasoner": "reasoner_v3", "case_file": "case_file_v1",
-                  "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1"}
+                  "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1",
+                  "investigator": "investigator_v2"}
 
 
 class LLMUnavailable(Exception):
@@ -100,6 +102,54 @@ class LLMRouter:
                                  cost_usd=costs.cost_usd(model, raw.input_tokens, raw.output_tokens),
                                  latency_ms=int((time.perf_counter() - t0) * 1000), failover=i > 0)
             except (asyncio.TimeoutError, ValidationError, json.JSONDecodeError, Exception) as exc:  # noqa: BLE001
+                errors.append(f"{provider.name}/{model}: {type(exc).__name__}: {str(exc)[:200]}")
+        raise LLMUnavailable("; ".join(errors))
+
+    async def run_agent(self, task: str, context: dict, tools: list[dict], call_tool, out_model: type[BaseModel],
+                        *, max_turns: int, max_calls_per_turn: int, timeout: float) -> LLMResult:
+        """A bounded tool-using loop. The model calls `tools` (run by `call_tool(name, args)`, results
+        masked before the model sees them) and ends by calling `submit` with an `out_model`. The last
+        turn is forced to submit. A provider that fails anywhere in the loop is replaced by the next
+        one, which starts over (tool calls already made stay on record: they are real lookups)."""
+        version = PROMPT_VERSION[task]
+        system = load_prompt(version)
+        safe_ctx = mask_obj(context)
+        user = json.dumps(safe_ctx, default=str)
+        all_tools = [*tools, {"name": "submit", "description": f"Submit your {out_model.__name__}. Call it once, "
+                                                               "on its own, when you are done.",
+                              "parameters": schema_for(out_model)}]
+        errors = []
+        for i, (provider, model) in enumerate(self.chain[TASK_CLASS[task]]):
+            t0 = time.perf_counter()
+            tokens = [0, 0]
+
+            async def loop(provider=provider, model=model, tokens=tokens):
+                state = provider.agent_start(system, user, safe_ctx)
+                for turn in range(max_turns):
+                    t = await provider.agent_turn(model=model, state=state, tools=all_tools,
+                                                  force_submit=turn == max_turns - 1,
+                                                  timeout=self.s.llm_timeout_seconds)
+                    tokens[0] += t.input_tokens
+                    tokens[1] += t.output_tokens
+                    sub = next((c for c in t.calls if c.name == "submit"), None)
+                    if sub is not None:
+                        return out_model.model_validate(sub.args)
+                    if not t.calls:
+                        raise ValueError("turn ended without a tool call")
+                    run = t.calls[:max_calls_per_turn]
+                    outs = await asyncio.gather(*[call_tool(c.name, c.args) for c in run])
+                    results: list[tuple[ToolCall, dict]] = [(c, mask_obj(o)) for c, o in zip(run, outs)]
+                    results += [(c, {"error": f"over {max_calls_per_turn} calls in one turn: not run"})
+                                for c in t.calls[max_calls_per_turn:]]
+                    provider.agent_results(state, results)
+                raise ValueError("no submit within the turn budget")
+
+            try:
+                obj = await asyncio.wait_for(loop(), timeout=timeout)
+                return LLMResult(obj=obj, provider=provider.name, model=model, prompt_version=version,
+                                 cost_usd=costs.cost_usd(model, tokens[0], tokens[1]),
+                                 latency_ms=int((time.perf_counter() - t0) * 1000), failover=i > 0)
+            except Exception as exc:  # noqa: BLE001
                 errors.append(f"{provider.name}/{model}: {type(exc).__name__}: {str(exc)[:200]}")
         raise LLMUnavailable("; ".join(errors))
 

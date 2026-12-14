@@ -100,6 +100,9 @@ REASONS = [  # (pattern, short label for the queue, plain-language explanation)
      "The AI suggests denying part of the claim. Only a person may deny a claim on judgement."),
     (r"not-received claim against proof of delivery", "Delivery dispute",
      "The customer says it never arrived, but the carrier shows it delivered."),
+    (r"abuse investigation", "Possible abuse pattern",
+     ("The abuse investigator found a pattern in this customer's earlier claims. Check its evidence below: "
+      "it is a reason to look closely, not a reason to deny.")),
     (r"AI unavailable", "AI unavailable", "The AI service couldn't be reached, so the case came straight to you."),
     (r"exceeds cap", "AI cost cap reached", "The AI cost limit for this case was reached."),
     (r"edit rejected", "Edit broke a rule", "Your last change broke a policy rule. See the details below."),
@@ -459,6 +462,25 @@ st.markdown(f"""<div class="rg-card"><div class="rg-head">
 <span class="rg-sub">Order {e(case['order_id'])}</span>
 </div></div>""", unsafe_allow_html=True)
 
+PATTERN = {"serial_returning": "serial returning", "wardrobing": "wardrobing (worn, then returned)",
+           "false_not_received": "false not-received claims", "other": "another pattern", "none": "no pattern"}
+
+
+def investigation_panel(inv: dict | None) -> None:
+    """The abuse investigator's findings. Shown only when it ran; it never changed the AI's proposal."""
+    if not inv or inv.get("status") != "done":
+        return
+    head = (f"Abuse investigation: {e(PATTERN.get(inv.get('pattern'), nice(inv.get('pattern'))))}, "
+            f"{e(inv.get('abuse_signal', ''))} signal")
+    ev = "".join(f"<li>{e(x['fact'])} <span class='rg-small'>({e(x['source'])})</span></li>"
+                 for x in inv.get("evidence", []))
+    st.markdown(f"<div class='rg-why'><b>{head}</b><div>{e(inv.get('summary') or '')}</div>"
+                + (f"<ul>{ev}</ul>" if ev else "") + "</div>", unsafe_allow_html=True)
+    st.caption(f"An AI agent checked this customer's earlier claims and deliveries ({inv.get('tool_calls', 0)} "
+               "lookups) before the case would have been paid automatically. It can only send a case to you; "
+               "the proposal below is unchanged. Decide on the evidence, as for any case.")
+
+
 left, right = st.columns([3, 2], gap="large")
 with left:
     reasons = cf.get("escalation_reasons") or [case.get("escalation_reason") or ""]
@@ -467,6 +489,7 @@ with left:
                 + "".join(f"<li>{e(p)}</li>" for p in plain)
                 + f'</ul><details><summary>System detail</summary>{e("; ".join(reasons))}</details></div>',
                 unsafe_allow_html=True)
+    investigation_panel(cf.get("investigation"))
     if cf.get("manipulation_flagged"):
         st.error("The customer's note tried to give the AI instructions. It was ignored and the AI only saw a "
                  "cleaned summary. Decide on the evidence as usual.")

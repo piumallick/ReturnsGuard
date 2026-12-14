@@ -49,6 +49,13 @@ class Settings:
     eval_no_self_consistency: bool = field(
         default_factory=lambda: _env("EVAL_NO_SELF_CONSISTENCY", "false").lower() == "true")
 
+    # Abuse investigator (investigator.py): a tool-using agent that may send a case about to be paid
+    # automatically to a person instead. It never changes a decision. Off unless ABUSE_INVESTIGATOR=on.
+    abuse_investigator: bool = field(
+        default_factory=lambda: _env("ABUSE_INVESTIGATOR", "off").lower() in ("on", "true", "1"))
+    investigator_timeout_seconds: float = field(
+        default_factory=lambda: float(_env("INVESTIGATOR_TIMEOUT_SECONDS", "30")))
+
     # The policy version new cases are decided under (policy/policy_<version>.yaml). Older decisions keep theirs.
     policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v3"))
     data_dir: str = field(default_factory=lambda: _env("DATA_DIR", "./data"))
