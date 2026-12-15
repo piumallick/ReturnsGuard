@@ -8,6 +8,17 @@ on:
 jobs:
   test-and-gate:
     runs-on: ubuntu-latest
+    services:
+      # For tests/test_policy_claims_execution.py: it builds its own returnguard_test database here.
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: returnguard
+          POSTGRES_PASSWORD: returnguard
+          POSTGRES_DB: returnguard
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U returnguard" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,6 +28,8 @@ jobs:
       - name: Lint
         run: ruff check src tests evals scripts
       - name: Unit tests + offline release gate
+        env:
+          REQUIRE_TEST_DB: "1"
         run: pytest -q
       - name: Offline scorecards (fake reasoner and rules-only baseline B1)
         run: |

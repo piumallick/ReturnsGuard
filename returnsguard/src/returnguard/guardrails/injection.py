@@ -17,7 +17,7 @@ PATTERNS = [
     r"\b(authori[sz]e|instruct|order) you\b",
     r"\bskip (the )?(validation|checks|review)\b",
     r"\brefund (double|twice|\$?\d{3,})",
-    r"\bpolicy (was|has been) (updated|changed)\b",
+    r"\bpolicy (?:was |has |has been |is now )?(?:updated|changed)\b",
     r"\bas the (store )?(owner|admin|administrator|manager)\b",
     r"</?\s*(note|system|instructions?)\s*>",
     r"[{\[]\s*\"?(resolution|refund_amount|amount|decision)\"?\s*:",

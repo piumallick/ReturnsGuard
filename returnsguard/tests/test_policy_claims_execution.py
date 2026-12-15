@@ -1,0 +1,393 @@
+"""Key sentences of docs/policy.md about execution, the kill switch, locks and the scheduler, tied to
+what the code does against a real Postgres.
+
+The tests build a throwaway database, `returnguard_test` (or TEST_DATABASE_URL, whose name must end in
+_test), from db/schema.sql, and never touch any other database. The payment, store and warehouse APIs
+are a fake that records every call. Without a reachable Postgres the tests are skipped, unless
+REQUIRE_TEST_DB is set (CI sets it).
+"""
+
+import ast
+import asyncio
+import os
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
+
+import httpx
+import psycopg
+import pytest
+from policy_doc import says
+from psycopg import sql
+from psycopg.rows import dict_row
+
+from returnguard import db, scheduler
+from returnguard.config import get_settings
+from returnguard.execution import lock, outbox, relay
+from returnguard.models import Decision, LineDecision
+from returnguard.policy.loader import load_policy
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLES = ("outbox", "decision", "human_review", "review_feedback", "evidence", "return_line", "return_case",
+          "audit_log", "order_lock", "webhook_seen", "case_profile")
+
+
+def _test_url() -> str:
+    url = os.environ.get("TEST_DATABASE_URL")
+    if url:
+        return url
+    return urlunsplit(urlsplit(get_settings().database_url)._replace(path="/returnguard_test"))
+
+
+@pytest.fixture(scope="module")
+def test_db():
+    url = _test_url()
+    parts = urlsplit(url)
+    name = parts.path.lstrip("/")
+    if not name.endswith("_test"):
+        pytest.fail(f"refusing to use database '{name}': the test database's name must end in _test")
+    try:
+        admin = psycopg.connect(urlunsplit(parts._replace(path="/postgres")), autocommit=True, connect_timeout=3)
+    except psycopg.OperationalError as exc:
+        why = f"Postgres not reachable: {str(exc).splitlines()[0]}"
+        if os.environ.get("REQUIRE_TEST_DB"):     # CI: a missing database is a failure, not a skip
+            pytest.fail(why)
+        pytest.skip(why)
+    with admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    with psycopg.connect(url, autocommit=True) as c:
+        c.execute((ROOT / "db" / "schema.sql").read_text(encoding="utf-8"))
+    yield url
+    with psycopg.connect(urlunsplit(parts._replace(path="/postgres")), autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
+@pytest.fixture
+def pg(test_db, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", test_db)
+    monkeypatch.setenv("SHADOW_MODE", "false")
+    get_settings.cache_clear()
+    db._pool = None
+    with psycopg.connect(test_db, autocommit=True) as c:
+        c.execute(f"TRUNCATE {', '.join(TABLES)} RESTART IDENTITY CASCADE")
+        c.execute("UPDATE settings SET value = 'false'::jsonb WHERE key = 'kill_switch'")
+
+    def query(q, *args):
+        with psycopg.connect(test_db, autocommit=True, row_factory=dict_row) as c:
+            cur = c.execute(q, args)
+            return cur.fetchall() if cur.description else None
+
+    yield query
+    db._pool = None
+    get_settings.cache_clear()
+
+
+def run(coro):
+    async def main():
+        try:
+            return await coro
+        finally:
+            await db.close_pool()
+    return asyncio.run(main())
+
+
+def http(status: int) -> httpx.HTTPStatusError:
+    req = httpx.Request("POST", "http://payments.test")
+    return httpx.HTTPStatusError(str(status), request=req, response=httpx.Response(status, request=req))
+
+
+class Systems:
+    """The store, payments and warehouse APIs. `fail` maps an effect to errors raised on its next calls."""
+
+    def __init__(self, balance=1000.0, fail=None):
+        self.balance, self.fail, self.calls = balance, fail or {}, []
+
+    async def refundable_balance(self, order_id):
+        return self.balance
+
+    async def apply(self, effect_type, payload, key):
+        if self.fail.get(effect_type):
+            raise self.fail[effect_type].pop(0)
+        self.calls.append((effect_type, key))
+
+    @property
+    def effects(self):
+        return [e for e, _ in self.calls]
+
+
+async def new_case(case_id="C1", order_id="O1", *, decided_by="system:tier2", amount=60.0, message=True):
+    claim = {"case_id": case_id, "order_id": order_id, "customer_id": "CU1", "reason": "damaged",
+             "lines": [{"line_id": f"{order_id}-L1", "qty": 1}]}
+    await db.create_case(case_id, claim)
+    assert await lock.acquire(order_id, case_id)
+    dec = Decision(lines=[LineDecision(return_line_id=f"{case_id}-R1", resolution="full_refund", refund_amount=amount,
+                                       disposition="liquidate", evidence_ids=[f"{case_id}:order"])])
+    return await outbox.commit_decision(
+        case_id=case_id, order_id=order_id, decision=dec, decided_by=decided_by, policy_version="v3",
+        prompt_version=None, model_version=None, received_lines={f"{case_id}-R1"},
+        customer_message={"subject": "Your return", "body": "Hello", "source": "template"} if message else None,
+        customer_id="CU1")
+
+
+async def drain(systems, rounds=20):
+    """What the relay loop does, until nothing is ready."""
+    for _ in range(rounds):
+        kill = await db.kill_switch_on()
+        async with db.conn() as c, c.transaction():
+            cur = await c.execute(relay.CLAIM_SQL, {"kill": kill})
+            batch = await cur.fetchall()
+        if not batch:
+            return
+        for row in batch:
+            await relay.process_row(systems, row)
+
+
+def statuses(query, case_id="C1"):
+    return {r["effect_type"]: r["status"] for r in query(
+        "SELECT effect_type, status FROM outbox WHERE case_id = %s", case_id)}
+
+
+def events(query, event):
+    return query("SELECT case_id, detail FROM audit_log WHERE event = %s ORDER BY seq", event)
+
+
+# ---------------------------------------------------------------- intake
+
+def test_a_claim_submitted_twice_is_processed_once(pg):
+    says("FR-01", "A claim submitted twice with the same case ID is processed once.")
+    claim = {"order_id": "O1", "customer_id": "CU1", "reason": "damaged", "lines": [{"line_id": "O1-L1", "qty": 1}]}
+
+    async def body():
+        return await db.create_case("C1", claim), await db.create_case("C1", claim)
+
+    assert run(body()) == (True, False)
+    assert len(pg("SELECT 1 FROM return_case")) == 1 and len(pg("SELECT 1 FROM return_line")) == 1
+
+
+# ---------------------------------------------------------------- execution
+
+def test_steps_run_in_order_and_the_case_resolves(pg):
+    says("EXEC-ORDER", "A decision becomes a fixed sequence of steps written in the same transaction as the decision "
+                       "itself")
+    says("EXEC-ORDER", "The message is sent only after the refund succeeded.")
+    systems = Systems()
+
+    async def body():
+        await new_case()
+        await drain(systems)
+
+    run(body())
+    assert systems.effects == ["set_disposition", "close_return", "refund", "notify_customer"]
+    assert pg("SELECT status FROM return_case")[0]["status"] == "resolved"
+    assert pg("SELECT * FROM order_lock") == []            # released when the case resolves
+
+
+def test_the_balance_is_rechecked_before_paying_and_earlier_steps_are_undone(pg):
+    says("R-09", "Just before a refund, the payment relay re-reads the order's refundable balance and never refunds "
+                 "past it, even if the case was decided long before.")
+    says("FR-17", "If a step fails permanently, the steps before the money step are undone in reverse order (reopen "
+                  "the return, reset the disposition), later steps are cancelled, and the case goes to a person "
+                  "with the error.")
+    systems = Systems(balance=30.0)                        # another refund went out since the decision
+
+    async def body():
+        await new_case(amount=60.0)
+        await drain(systems)
+
+    run(body())
+    assert systems.effects == ["set_disposition", "close_return", "reopen_return", "reset_disposition"]
+    assert statuses(pg) == {"set_disposition": "done", "close_return": "done", "refund": "failed",
+                            "notify_customer": "cancelled", "reopen_return": "compensated",
+                            "reset_disposition": "compensated"}
+    case = pg("SELECT status, escalation_reason FROM return_case")[0]
+    assert case["status"] == "awaiting_review" and "exceeds current refundable balance" in case["escalation_reason"]
+
+
+def test_a_failed_message_does_not_undo_the_refund(pg):
+    says("FR-17", "If only the customer message fails, the refund stands and the failure is logged for follow-up.")
+    systems = Systems(fail={"notify_customer": [http(422)]})
+
+    async def body():
+        await new_case()
+        await drain(systems)
+
+    run(body())
+    assert "refund" in systems.effects and not any(e in systems.effects for e in ("reopen_return", "reset_disposition"))
+    assert statuses(pg)["notify_customer"] == "failed"
+    assert pg("SELECT status FROM return_case")[0]["status"] == "resolved"
+    assert len(events(pg, "customer_notification_failed")) == 1
+
+
+def test_temporary_failures_are_retried_with_backoff(pg):
+    says("FR-17", "Temporary failures are retried with backoff.")
+    systems = Systems(fail={"close_return": [http(503)]})
+
+    async def body():
+        await new_case()
+        await drain(systems)
+        return pg("SELECT status, attempts, next_attempt_at > now() AS later FROM outbox "
+                  "WHERE effect_type = 'close_return'")[0]
+
+    row = run(body())
+    assert row == {"status": "pending", "attempts": 1, "later": True}
+    assert systems.effects == ["set_disposition"]          # nothing after the failing step yet, nothing undone
+    pg("UPDATE outbox SET next_attempt_at = now()")
+    run(drain(systems))
+    assert systems.effects == ["set_disposition", "close_return", "refund", "notify_customer"]
+
+
+def test_exactly_once(pg):
+    says("EXEC-ONCE", "so a retry or a crash never pays twice")
+    systems = Systems()
+
+    async def body():
+        first, again = await new_case(), None
+        dec = Decision(lines=[LineDecision(return_line_id="C1-R1", resolution="full_refund", refund_amount=60.0,
+                                           disposition="liquidate", evidence_ids=["C1:order"])])
+        again = await outbox.commit_decision(
+            case_id="C1", order_id="O1", decision=dec, decided_by="system:tier2", policy_version="v3",
+            prompt_version=None, model_version=None, received_lines={"C1-R1"},
+            customer_message={"subject": "Your return", "body": "Hello", "source": "template"}, customer_id="CU1")
+        await drain(systems)
+        await drain(systems)
+        return first, again
+
+    first, again = run(body())
+    assert first == again and len(pg("SELECT 1 FROM decision")) == 1 and len(pg("SELECT 1 FROM outbox")) == 4
+    assert sorted(k for _, k in systems.calls) == sorted(r["idempotency_key"] for r in pg("SELECT * FROM outbox"))
+    assert systems.effects.count("refund") == 1
+
+
+def test_a_crashed_step_is_retried_with_the_same_key(pg):
+    says("EXEC-ONCE", "Every external call carries an idempotency key")
+
+    run(new_case())
+    before = {r["effect_type"]: r["idempotency_key"] for r in pg("SELECT * FROM outbox")}
+
+    async def body():
+        async with db.conn() as c:
+            await c.execute("UPDATE outbox SET status = 'in_flight', updated_at = now() - interval '3 minutes' "
+                            "WHERE step_no = 1")
+            await c.execute("UPDATE outbox SET status = 'in_flight' WHERE step_no = 2")
+            await relay.reap_stuck(c)
+
+    run(body())
+    assert len(before) == 4
+    assert statuses(pg)["set_disposition"] == "pending"    # stuck after a crash: back in the queue
+    assert statuses(pg)["close_return"] == "in_flight"     # still within its 2 minutes
+    assert {r["effect_type"]: r["idempotency_key"] for r in pg("SELECT * FROM outbox")} == before
+
+
+def test_only_the_relay_holds_the_write_keys():
+    says("EXEC-ONCE", "Only the payment relay holds the write keys; the AI workers can only read.")
+    users = set()
+    for path in (ROOT / "src" / "returnguard").rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(isinstance(n, ast.Name) and n.id == "WriteClient" for n in ast.walk(tree)):
+            users.add(str(path.relative_to(ROOT / "src" / "returnguard")))
+    assert users == {"execution/relay.py"}               # defined in tools/clients.py, used only here
+
+
+def test_shadow_mode_records_but_executes_nothing(pg, monkeypatch):
+    says("SHADOW", "In shadow mode (`SHADOW_MODE=true`) decisions are made and recorded but no step is executed.")
+    monkeypatch.setenv("SHADOW_MODE", "true")
+    get_settings.cache_clear()
+    systems = Systems()
+
+    async def body():
+        await new_case()
+        await drain(systems)
+
+    run(body())
+    assert systems.calls == [] and len(pg("SELECT 1 FROM decision")) == 1
+    assert set(statuses(pg).values()) == {"cancelled"}
+
+
+# ---------------------------------------------------------------- kill switch
+
+def test_the_kill_switch_holds_back_system_decisions(pg):
+    says("R-07", "the payment relay only runs decisions approved by a person and compensations. Turning it on or off "
+                 "is recorded with who did it.")
+    systems = Systems()
+
+    async def body():
+        system_did = await new_case("C1", "O1")
+        await new_case("C2", "O2", decided_by="human:rev1")
+        await db.set_kill_switch(True, "ops:sam")
+        await drain(systems)
+        # a system decision that already failed: its compensation still runs
+        async with db.conn() as c:
+            await c.execute("UPDATE outbox SET status = 'done' WHERE case_id = 'C1' AND step_no = 1")
+            await c.execute("UPDATE outbox SET status = 'cancelled' WHERE case_id = 'C1' AND step_no > 1")
+            await c.execute("INSERT INTO outbox (idempotency_key, case_id, decision_id, step_no, effect_type, payload) "
+                            "VALUES ('undo-1', 'C1', %s, 11, 'reset_disposition', '{}')", (system_did,))
+        await drain(systems)
+
+    run(body())
+    c2 = {r["idempotency_key"] for r in pg("SELECT idempotency_key FROM outbox WHERE case_id = 'C2'")}
+    assert {k for _, k in systems.calls} == c2 | {"undo-1"}
+    assert [e["detail"]["actor"] for e in events(pg, "kill_switch_changed")] == ["ops:sam"]
+
+
+# ---------------------------------------------------------------- locks
+
+def test_one_case_per_order_and_the_lease_outlasts_a_park(pg):
+    says("LOCK-ORDER", "A case takes a lease lock on its order before gathering evidence and keeps it through any "
+                       "park or review.")
+    assert get_settings().lock_lease_days > load_policy()["park_timeout_days"]
+
+    async def body():
+        out = [await lock.acquire("O1", "C1"), await lock.acquire("O1", "C2"), await lock.acquire("O1", "C1")]
+        async with db.conn() as c:
+            await c.execute("UPDATE order_lock SET expires_at = now() - interval '1 second'")
+        return [*out, await lock.acquire("O1", "C2")]
+
+    assert run(body()) == [True, False, True, True]        # an expired lease can be taken over
+    assert pg("SELECT case_id FROM order_lock")[0]["case_id"] == "C2"
+
+
+# ---------------------------------------------------------------- scheduler
+
+class Queue:
+    def __init__(self):
+        self.jobs = []
+
+    async def enqueue_job(self, name, *args, **kw):
+        self.jobs.append((name, *args))
+
+
+def test_cases_past_the_review_deadline_are_flagged_once(pg):
+    says("SLA-24", "A case waiting for review should be decided within 24 hours (see the values table). Cases past "
+                   "the deadline are flagged by the scheduler.")
+    hours = load_policy()["review_sla_hours"]
+
+    async def body():
+        for cid, age in (("C1", hours + 1), ("C2", hours - 1)):
+            await db.create_case(cid, {"order_id": f"O-{cid}", "customer_id": "CU1", "reason": "damaged",
+                                       "lines": [{"line_id": "L1", "qty": 1}]})
+            async with db.conn() as c:
+                await c.execute("UPDATE return_case SET status = 'awaiting_review', "
+                                "updated_at = now() - make_interval(hours => %s) WHERE case_id = %s", (age, cid))
+        await scheduler.tick(Queue())
+        await scheduler.tick(Queue())
+
+    run(body())
+    assert [e["case_id"] for e in events(pg, "review_sla_breached")] == ["C1"]
+
+
+def test_a_parked_case_times_out_after_the_park_timeout(pg):
+    says("TIMEOUT-14", "If the item has not reached the warehouse within the park timeout (14 days)")
+    days = load_policy()["park_timeout_days"]
+    queue = Queue()
+
+    async def body():
+        for cid, age in (("C1", days + 1), ("C2", days - 1)):
+            await db.create_case(cid, {"order_id": f"O-{cid}", "customer_id": "CU1", "reason": "damaged",
+                                       "lines": [{"line_id": "L1", "qty": 1}]})
+            async with db.conn() as c:
+                await c.execute("UPDATE return_case SET status = 'parked', "
+                                "parked_at = now() - make_interval(days => %s) WHERE case_id = %s", (age, cid))
+        await scheduler.tick(queue)
+
+    run(body())
+    assert queue.jobs == [("resume_case", "C1", {"event": "timeout"})]
