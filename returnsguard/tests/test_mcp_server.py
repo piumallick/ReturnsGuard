@@ -46,7 +46,7 @@ def test_no_tool_can_decide_a_case_or_change_settings():
     server = ms.build_server(_api([]))
     names = {t.name for t in asyncio.run(server.list_tools())}
     assert names == {"review_queue", "get_case", "similar_cases", "review_patterns", "policy_preview", "policy_rules",
-                     "recent_outcomes", "ops_summary", "eval_results", "ask_about_case"}
+                     "recent_outcomes", "ops_summary", "eval_results", "ask_about_case", "search_policy", "ask_policy"}
     assert not any(w in n for n in names for w in ("approve", "reject", "edit", "action", "kill", "set_"))
 
 

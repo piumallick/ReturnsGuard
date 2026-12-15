@@ -233,6 +233,15 @@ class FakeProvider:
 
 
     @staticmethod
+    def _policy_qa(ctx: dict) -> dict:
+        """Offline stand-in: quote the first sentence of the top section and cite it."""
+        secs = ctx.get("sections") or []
+        if not secs:
+            return {"covered": False, "answer": "No section given.", "citations": []}
+        first = secs[0]["text"].split(". ")[0].strip()
+        return {"covered": True, "answer": f"{first}. ({secs[0]['id']})", "citations": [secs[0]["id"]]}
+
+    @staticmethod
     def _judge(ctx: dict) -> dict:
         """Offline stand-in for the explanation judge: flags dollar amounts that appear nowhere in the facts.
         Plumbing only; it says nothing about explanation quality."""

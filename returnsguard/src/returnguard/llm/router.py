@@ -27,13 +27,14 @@ PROMPT_DIR = Path(__file__).parent / "prompts"
 TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "resample_alt": "small",
               "reasoner": "frontier", "case_file": "frontier", "customer_message": "small",
               "reviewer_qa": "frontier", "investigator": "frontier",
-              "judge": "frontier"}
+              "judge": "frontier", "policy_qa": "frontier"}
 PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v4",
                   "resample_alt": "resample_alt_v3", "reasoner": "reasoner_v3", "case_file": "case_file_v1",
                   "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1",
-                  "investigator": "investigator_v2", "judge": "judge_v2"}
+                  "investigator": "investigator_v2", "judge": "judge_v2",
+                  "policy_qa": "policy_qa_v1"}
 
-MAX_TOKENS = {"judge": 6000}   # output budget per task (reasoning tokens count against it); default 1500
+MAX_TOKENS = {"judge": 6000, "policy_qa": 3000}   # output budget per task (reasoning tokens count against it); default 1500
 
 
 class LLMUnavailable(Exception):

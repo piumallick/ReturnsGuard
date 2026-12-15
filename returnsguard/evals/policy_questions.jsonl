@@ -1,0 +1,32 @@
+{"q": "How long does a customer have to send back headphones?", "expect": ["POL-WINDOW"], "also": ["POL-VERSIONS"]}
+{"q": "Do we charge a restocking fee when a laptop arrives broken?", "expect": ["POL-FEE"]}
+{"q": "Can a final-sale dress be refunded if it came back with a torn seam?", "expect": ["R-03"], "also": ["POL-DENY-CODES"]}
+{"q": "Is it ok to put a damaged item back on the shelf?", "expect": ["R-04"]}
+{"q": "What amount does a partial refund pay?", "expect": ["POL-PARTIAL"]}
+{"q": "The customer said the item was damaged but the warehouse found it like new. What do they get?", "expect": ["POL-UNCONFIRMED"], "also": ["POL-CONDITION", "EV-01"]}
+{"q": "Can the AI deny a claim because it thinks the customer is a fraudster?", "expect": ["R-08"], "also": ["POL-DENY-CODES", "ABUSE-INV"]}
+{"q": "Which denials can happen without a person?", "expect": ["POL-DENY-CODES"], "also": ["R-08"]}
+{"q": "When is a case settled by the rules alone with no AI?", "expect": ["TIER-1"]}
+{"q": "Which cases always need a human reviewer?", "expect": ["TIER-3", "GATE-HARD"], "also": ["R-06"]}
+{"q": "What confidence does the AI need before a refund is paid automatically?", "expect": ["GATE-CONFIDENCE"]}
+{"q": "What happens if the risk scoring service is down?", "expect": ["TIER-3", "GATE-HARD", "R-06"]}
+{"q": "The customer says the parcel never came but tracking shows it was delivered. Who decides?", "expect": ["TIER-3"], "also": ["POL-AMBIGUITY"]}
+{"q": "What if the returned item never reaches the warehouse?", "expect": ["TIMEOUT-14"], "also": ["FR-07"]}
+{"q": "How long should a reviewer take to decide a case?", "expect": ["SLA-24"]}
+{"q": "Can a reviewer pay a different partial amount than the policy amount?", "expect": ["VAL-POLICY", "REVIEW"], "also": ["POL-PARTIAL"]}
+{"q": "What happens when a reviewer rejects a claim?", "expect": ["REVIEW"]}
+{"q": "Can we ever refund more than the customer paid?", "expect": ["R-01"], "also": ["POL-BALANCE", "R-09"]}
+{"q": "What does the kill switch do?", "expect": ["R-07"]}
+{"q": "In what order are the refund and the customer email sent?", "expect": ["EXEC-ORDER"], "also": ["FR-17"]}
+{"q": "Could a retry pay the customer twice?", "expect": ["EXEC-ONCE"], "also": ["R-09"]}
+{"q": "What happens if the refund call fails permanently?", "expect": ["FR-17"]}
+{"q": "Can the email to the customer offer a discount code as an apology?", "expect": ["CM-06"]}
+{"q": "Is the customer email allowed to mention that we checked for fraud?", "expect": ["CM-07"]}
+{"q": "What does the system do with instructions hidden in the customer's note?", "expect": ["FR-03"]}
+{"q": "Which policy version applies to a case that was parked before v3 went live?", "expect": ["POL-VERSIONS"]}
+{"q": "Can the AI fully refund a wrong-item claim when the scanned SKU matches the order?", "expect": ["EV-01"], "also": ["POL-AMBIGUITY"]}
+{"q": "What happens if the inspection has no condition code?", "expect": ["GATE-CONDITION", "FR-05"]}
+{"q": "Do we offer price matching if the item goes on sale after purchase?", "expect": [], "out_of_scope": true}
+{"q": "What is the policy for international shipping returns and customs duties?", "expect": [], "out_of_scope": true}
+{"q": "How many loyalty points does a customer lose when they return something?", "expect": [], "out_of_scope": true}
+{"q": "Can customers exchange an item for a different colour instead of a refund?", "expect": [], "out_of_scope": true}

@@ -37,7 +37,8 @@ To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6
 
 ## Explore the data
 
-[`docs/data-map.html`](docs/data-map.html) is an animated map of the synthetic dataset. Pick any of the 6,000 claims by ID, from the example buttons or at random, and it walks the claim through every table join, shows the real row values, flags the planted problems (prompt injection, duplicate webhooks, missing inspections and more) and plots where the claim lands in the policy tiers. Open it in a browser straight from disk, or go to a claim directly with `data-map.html#RC00065`.
+[`docs/policy.md           every rule and check in one place, with stable section IDs
+docs/data-map.html`](docs/data-map.html) is an animated map of the synthetic dataset. Pick any of the 6,000 claims by ID, from the example buttons or at random, and it walks the claim through every table join, shows the real row values, flags the planted problems (prompt injection, duplicate webhooks, missing inspections and more) and plots where the claim lands in the policy tiers. Open it in a browser straight from disk, or go to a claim directly with `data-map.html#RC00065`.
 
 It reads `docs/data-map-data.js`, which must stay beside it. Rebuild that file after regenerating the dataset:
 
@@ -127,12 +128,37 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 | `ops_summary` | Live counts, cost, p95 auto-resolve time, kill switch state |
 | `eval_results` | Release gate and metrics for any live eval run (e.g. `gate5`, `pol6`) |
 | `ask_about_case` | The "Ask the AI" tab: advisory, but logged on the case and billed (about $0.0006) |
+| `search_policy` | The policy document sections that match a question |
+| `ask_policy` | A cited answer from the policy document: audited and billed |
 
 **Trust boundary.**
 - **Through the API only.** The server calls the API over HTTP with the reviewer and ops keys, and reads only those keys (and `API_BASE_URL`) from `.env`. It never holds the database URL, the model keys or the payment write key.
-- **Fixed list of requests.** A request filter allows GET on a fixed list of paths and one POST (`ask`); anything else is refused before it leaves the process.
+- **Fixed list of requests.** A request filter allows GET on a fixed list of paths and two POSTs (`ask` and `policy/ask`); anything else is refused before it leaves the process.
 - **No tool decides anything.** No tool approves, edits or rejects a case, or touches the kill switch: decisions stay with a named person in the review UI.
 - **Masked output.** Results are PII-masked, and the raw claim (untrusted customer text) is never returned, so it can't steer the client's model.
+
+## Policy document and assistant (RAG)
+
+`docs/policy.md` is every rule and check in one place: the refund policy by version, the tiers, the AI rules, the validator (R-01 to R-09, EV-01), the confidence gate, review, execution, and the customer-message rules (CM-01 to CM-08). Each section has a stable ID (`## R-04: Damaged items are never restocked`), and the IDs are the ones the code already uses.
+
+**It can't drift from the code.**
+- The numbers table between `<!-- values:start -->` and `<!-- values:end -->` is generated from `policy_v1.yaml` to `policy_v3.yaml`: run `python -m returnguard.policy.document` after changing a policy file.
+- `python -m returnguard.policy.document --check` fails if the table is stale or a number in the prose (like "above $250") no longer matches a policy file. The tests run the same check, and they also fail if the validator or tiers cite a rule ID the document doesn't have.
+
+**The assistant** answers questions about the document, for people only. It is never in the decision path: the agent still decides from the policy YAMLs and the engine.
+- **Retrieval:** one chunk per section. BM25 and embedding cosine (`text-embedding-3-small`, 512 dims) are merged by reciprocal rank fusion, and a section named in the question ("what does R-07 say?") goes first. Sections marked `Applies: v2+` or `v3+` are left out for older versions, so a question on a v2 case never sees v3 rules. The index is in memory and rebuilt when the document changes.
+- **Answer:** the model sees the top 8 sections and must cite their IDs. Citations to sections it wasn't shown are dropped, and an answer left with no valid citation becomes "The policy document doesn't cover this". If nothing matches at all, no model call is made.
+- **Where:** the "Ask the AI" tab in the review UI (for the case's policy version), `GET /policy/search` and `POST /policy/ask` (reviewer key; each question is audited), and the MCP tools `search_policy` and `ask_policy`.
+
+**Eval** (`python -m evals.policy_rag --answer`, 32 questions in `evals/policy_questions.jsonl`, 4 of them out of scope; live, December 2026):
+
+| Retrieval (28 in-scope) | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
+|---|---|---|---|---|---|
+| Keyword (BM25) | 0.536 | 0.643 | 0.786 | 0.857 | 0.626 |
+| Semantic | 0.571 | 0.750 | 0.857 | 0.929 | 0.691 |
+| Hybrid (used) | 0.500 | 0.750 | 0.857 | 0.964 | 0.654 |
+
+Answers: 26 of 28 cite a right section, none cite a wrong one, and all 4 out-of-scope questions get "not covered". The 32 questions cost about $0.007. The two misses: "send back headphones" (the document doesn't say headphones are electronics, so the window section isn't found) and "refund more than the customer paid" (the right section was retrieved, but the model said not covered). With 28 questions the hit rates move about 4 points per question, so the three retrievers are close; hybrid is used for its hit@8, which is what the answer sees.
 
 ## Abuse investigator
 
@@ -269,7 +295,8 @@ src/returnguard/
   mcp_server.py          read-only MCP server (Claude Code: .mcp.json)
   review_memory.py       reviewer-correction memory (record, patterns); never read by the AI
   investigator.py        abuse investigator: tools, trigger, citation check, one-way verdict
-  policy/                engine.py, tiers.py, loader.py, preview.py, policy_v1.yaml to policy_v3.yaml
+  policy_rag.py          policy assistant: hybrid retrieval over docs/policy.md, grounded answers
+  policy/                engine.py, tiers.py, loader.py, preview.py, document.py, policy_v1.yaml to policy_v3.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
   execution/             lock, effects, outbox, relay, saga

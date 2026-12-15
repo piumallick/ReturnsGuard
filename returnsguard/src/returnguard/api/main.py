@@ -12,9 +12,9 @@ from contextlib import asynccontextmanager
 from arq import create_pool
 from arq.connections import RedisSettings
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from returnguard import db, precedents, review_memory
+from returnguard import db, policy_rag, precedents, review_memory
 from returnguard.config import get_settings
 from returnguard.llm.router import LLMUnavailable, get_router
 from returnguard.models import ClaimIn, ReviewAction, ReviewerAnswer, ReviewerQuestion
@@ -252,6 +252,51 @@ async def ask_about_case(case_id: str, q: ReviewerQuestion):
         await c.execute("UPDATE return_case SET cost_usd = cost_usd + %s WHERE case_id = %s",
                         (res.cost_usd, case_id))
     return detail
+
+
+# ---------------------------------------------------------------- policy assistant (RAG over docs/policy.md)
+
+class PolicyQuestion(BaseModel):
+    reviewer_id: str = Field(min_length=1, max_length=64)
+    question: str = Field(min_length=3, max_length=500)
+    case_id: str | None = Field(default=None, max_length=64)   # answer under this case's policy version
+    policy_version: str | None = Field(default=None, pattern=r"^v\d+$")
+
+
+async def _version_for(case_id: str | None, version: str | None) -> str | None:
+    if version:
+        return version
+    if case_id:
+        case = await db.get_case(case_id)
+        if not case:
+            raise HTTPException(404, "case not found")
+        return ((case.get("case_file") or {}).get("policy") or {}).get("policy_version")
+    return None
+
+
+@app.get("/policy/search", dependencies=[Depends(reviewer_auth)])
+async def policy_search(q: str, k: int = 5, version: str | None = None, case_id: str | None = None):
+    """The policy sections that best match a question, verbatim. No model answer, no cost beyond embedding."""
+    if not 3 <= len(q) <= 500:
+        raise HTTPException(422, "q must be 3 to 500 characters")
+    v = await _version_for(case_id, version)
+    hits, _ = await policy_rag.search(q, version=v, k=max(1, min(k, 10)))
+    return {"question": q, "policy_version": v, "sections": [h.passage() for h in hits]}
+
+
+@app.post("/policy/ask", dependencies=[Depends(reviewer_auth)])
+async def policy_ask(q: PolicyQuestion):
+    """Answer a policy question from the policy document only, with the sections it rests on. Advisory:
+    logged, never acted on. A question the document doesn't cover gets "not covered", not a guess."""
+    v = await _version_for(q.case_id, q.policy_version)
+    try:
+        res = await policy_rag.ask(q.question, version=v)
+    except LLMUnavailable as exc:
+        raise HTTPException(503, "The AI is unavailable right now. Use /policy/search for the sections.") from exc
+    await db.audit(q.case_id, "policy_question", {"reviewer": q.reviewer_id, "question": q.question,
+                                                  "covered": res["covered"], "citations": res["citations"],
+                                                  "policy_version": res["policy_version"], "cost_usd": res["cost_usd"]})
+    return res
 
 
 @app.post("/review/cases/{case_id}/action", status_code=202, dependencies=[Depends(reviewer_auth)])

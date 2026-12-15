@@ -58,8 +58,9 @@ class ReadOnlyApi:
         r"^/healthz$", r"^/review/queue$", r"^/review/cases/[A-Za-z0-9_]+$",
         r"^/review/cases/[A-Za-z0-9_]+/similar$", r"^/review/cases/[A-Za-z0-9_]+/policy-preview$",
         r"^/review/cases/[A-Za-z0-9_]+/review-patterns$",
-        r"^/review/accepted$", r"^/review/messages$", r"^/admin/kill-switch$", r"^/metrics/summary$"))
-    POSTS = (re.compile(r"^/review/cases/[A-Za-z0-9_]+/ask$"),)
+        r"^/review/accepted$", r"^/review/messages$", r"^/admin/kill-switch$", r"^/metrics/summary$",
+        r"^/policy/search$"))
+    POSTS = (re.compile(r"^/review/cases/[A-Za-z0-9_]+/ask$"), re.compile(r"^/policy/ask$"))
     OPS_PATHS = ("/admin/", "/metrics/")
 
     def __init__(self, base_url: str, reviewer_key: str, ops_key: str, transport: httpx.AsyncBaseTransport | None = None):
@@ -223,6 +224,34 @@ def build_server(api: ReadOnlyApi | None = None) -> MCPServer:
         if not run:
             return {"runs": eval_runs()}
         return eval_summary(run.strip())
+
+    @mcp.tool(annotations=READ_ONLY)
+    async def search_policy(question: str, k: int = 5, version: str = "") -> dict:
+        """The sections of the policy document (rules R-01..R-09, tiers, the gate, customer-message rules
+        CM-01..CM-08, ...) that best match a question, verbatim, with their IDs. No model answer and no cost:
+        read the sections and answer from them. version: e.g. "v2" (default: the active policy)."""
+        q = question.strip()
+        if not 3 <= len(q) <= 500:
+            raise ToolError("Questions must be 3 to 500 characters.")
+        if version and not re.fullmatch(r"v\d+", version):
+            raise ToolError('version looks like "v3".')
+        return clean(await api.get("/policy/search", q=q, k=_clamp(k, 1, 10), **({"version": version} if version else {})))
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
+                                          openWorldHint=True))
+    async def ask_policy(question: str, version: str = "") -> dict:
+        """ReturnGuard's policy assistant answers a policy question from the policy document only, citing
+        the sections it used; "not covered" when the document doesn't say. Advisory: logged and billed
+        (well under $0.001). Prefer search_policy when you can read the sections yourself."""
+        q = question.strip()
+        if not 3 <= len(q) <= 500:
+            raise ToolError("Questions must be 3 to 500 characters.")
+        if version and not re.fullmatch(r"v\d+", version):
+            raise ToolError('version looks like "v3".')
+        res = await api.request("POST", "/policy/ask", body={"reviewer_id": "mcp:claude", "question": q,
+                                                              **({"policy_version": version} if version else {})})
+        return clean({k: res.get(k) for k in ("question", "policy_version", "covered", "answer", "citations",
+                                              "passages")})
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False,
                                           openWorldHint=True))

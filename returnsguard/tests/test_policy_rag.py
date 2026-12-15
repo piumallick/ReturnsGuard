@@ -1,0 +1,87 @@
+"""The policy document and the policy assistant (RAG): no drift from the policy files, every rule the
+code enforces is documented, retrieval finds the right section, answers stay grounded."""
+
+import asyncio
+import dataclasses
+import re
+from pathlib import Path
+
+from returnguard import policy_rag as rag
+from returnguard.config import get_settings
+from returnguard.llm.router import LLMRouter
+from returnguard.policy import document
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "returnguard"
+
+
+def test_document_matches_the_policy_files():
+    text = document.DOC.read_text(encoding="utf-8")
+    assert document.render(text) == text, "run: python -m returnguard.policy.document"
+    assert document.prose_numbers_match(text) == []
+
+
+def test_drift_in_the_prose_is_caught():
+    text = document.DOC.read_text(encoding="utf-8").replace("above $250", "above $300")
+    assert any("$250" in p for p in document.prose_numbers_match(text))
+
+
+def test_every_rule_the_code_enforces_has_a_section():
+    ids = {s.id for s in document.sections()}
+    code = "".join((SRC / f).read_text() for f in ("guardrails/validator.py", "policy/tiers.py"))
+    cited = set(re.findall(r"\b(R-0\d|EV-01|CM-0\d)\b", code))
+    assert cited and cited <= ids, sorted(cited - ids)
+
+
+def test_sections_have_unique_ids_and_version_limits():
+    secs = document.sections()
+    ids = [s.id for s in secs]
+    assert len(ids) == len(set(ids)) and len(secs) > 40
+    by = {s.id: s for s in secs}
+    assert by["POL-PARTIAL"].min_version == 2 and by["POL-UNCONFIRMED"].min_version == 3
+    assert not by["POL-UNCONFIRMED"].applies_to("v2") and by["POL-UNCONFIRMED"].applies_to("v3")
+    assert "Applies:" not in by["POL-PARTIAL"].text
+    assert by["R-03"].parent.startswith("The validator")
+
+
+def _keyword_index():
+    secs = document.sections()
+    return rag.PolicyIndex(document.doc_hash(), secs)
+
+
+def test_keyword_search_finds_the_rule_and_named_ids_come_first():
+    idx = _keyword_index()
+    assert idx.search("are damaged items ever restocked?", None)[0].section.id == "R-04"
+    top = idx.search("what does R-07 say?", None)
+    assert top[0].section.id == "R-07" and top[0].named
+    assert "POL-UNCONFIRMED" not in [h.section.id for h in idx.search("unconfirmed damage partial refund",
+                                                                       None, version="v2", k=20)]
+
+
+def test_answers_without_a_valid_citation_become_not_covered():
+    ok = rag.grounded(rag.PolicyAnswer(covered=True, answer="15 days (POL-WINDOW).", citations=["POL-WINDOW", "X-9"]),
+                      ["POL-WINDOW", "R-01"])
+    assert ok["covered"] and ok["citations"] == ["POL-WINDOW"] and ok["uncited_dropped"] == 1
+    bad = rag.grounded(rag.PolicyAnswer(covered=True, answer="Made up.", citations=["R-99"]), ["R-01"])
+    assert not bad["covered"] and bad["answer"] == rag.NOT_COVERED
+    said_no = rag.grounded(rag.PolicyAnswer(covered=False, answer="Not in the sections.", citations=["R-01"]),
+                           ["R-01"])
+    assert not said_no["covered"]
+
+
+def test_ask_end_to_end_offline(monkeypatch):
+    fake = dataclasses.replace(get_settings(), llm_mode="fake")
+    monkeypatch.setattr(rag, "get_embedder", lambda: __import__(
+        "returnguard.llm.embeddings", fromlist=["FakeEmbedder"]).FakeEmbedder())
+    rag._index = None
+    res = asyncio.run(rag.ask("Can a final-sale item be refunded if it arrived damaged?", version="v3",
+                              router=LLMRouter(fake)))
+    assert res["policy_version"] == "v3" and len(res["passages"]) == 8
+    assert res["covered"] and set(res["citations"]) <= {p["id"] for p in res["passages"]}
+    rag._index = None
+
+
+def test_mcp_allows_only_the_policy_reads_and_the_ask():
+    from returnguard.mcp_server import ReadOnlyApi
+    api = ReadOnlyApi("http://x", "r", "o")
+    assert api._allowed("GET", "/policy/search") and api._allowed("POST", "/policy/ask")
+    assert not api._allowed("POST", "/policy/search") and not api._allowed("GET", "/policy/reindex")

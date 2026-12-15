@@ -462,6 +462,36 @@ st.markdown(f"""<div class="rg-card"><div class="rg-head">
 <span class="rg-sub">Order {e(case['order_id'])}</span>
 </div></div>""", unsafe_allow_html=True)
 
+def policy_assistant(case_id: str, version: str | None) -> None:
+    """Ask the policy document (docs/policy.md). Answers cite the sections they rest on."""
+    st.divider()
+    st.markdown("**Ask the policy**")
+    st.caption(f"Answers come only from the policy document, under policy {version or 'the active version'} "
+               "(this case's version), with the sections they rest on. If the document doesn't cover it, "
+               "you'll be told so.")
+    key = f"policy-{case_id}"
+    with st.form(key, clear_on_submit=False):
+        p1, p2 = st.columns([5, 1], vertical_alignment="bottom")
+        pq = p1.text_input("Policy question", max_chars=500,
+                           placeholder="Can a final-sale item be refunded if it arrived damaged?")
+        if p2.form_submit_button("Ask", width="stretch") and pq.strip():
+            try:
+                with st.spinner("Searching the policy..."):
+                    st.session_state[key] = api("POST", "/policy/ask", timeout=60, json={
+                        "reviewer_id": reviewer, "question": pq.strip(), "case_id": case_id})
+            except httpx.HTTPStatusError as exc:
+                st.error(exc.response.json().get("detail", str(exc)))
+            except httpx.HTTPError as exc:
+                st.error(f"Couldn't reach the policy assistant: {exc}")
+    res = st.session_state.get(key)
+    if res:
+        (st.success if res["covered"] else st.warning)(res["answer"])
+        cited = [p for p in res["passages"] if p["id"] in res["citations"]]
+        for p in cited or res["passages"][:3]:
+            with st.expander(f"{p['id']}: {p['title']}" + ("" if cited else " (closest section)")):
+                st.markdown(p["text"])
+
+
 PATTERN = {"serial_returning": "serial returning", "wardrobing": "wardrobing (worn, then returned)",
            "false_not_received": "false not-received claims", "other": "another pattern", "none": "no pattern"}
 
@@ -677,6 +707,7 @@ with t_ask:
                 st.error(exc.response.json().get("detail", str(exc)))
             except httpx.HTTPError as exc:
                 st.error(f"Couldn't reach the AI: {exc}")
+    policy_assistant(case_id, policy.get("policy_version"))
 
 KIND_LABEL = {"to_deny": "Denied instead", "from_deny": "Refunded instead of denied",
               "resolution": "Different outcome", "amount_down": "Lower amount", "amount_up": "Higher amount",
