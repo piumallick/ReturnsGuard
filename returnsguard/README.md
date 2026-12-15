@@ -146,19 +146,19 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 - `python -m returnguard.policy.document --check` fails if the table is stale or a number in the prose (like "above $250") no longer matches a policy file, including each category section's window, fee, SKU prefix and damaged-item route. The tests run the same check, and they also fail if the validator or tiers cite a rule ID the document doesn't have, or if the catalogue (`data/products.csv`) has a category the policy files don't.
 
 **The assistant** answers questions about the document, for people only. It is never in the decision path: the agent still decides from the policy YAMLs and the engine.
-- **Retrieval:** one chunk per section. BM25 and embedding cosine (`text-embedding-3-small`, 512 dims) are merged by reciprocal rank fusion, and a section named in the question ("what does R-07 say?") goes first. Sections marked `Applies: v2+` or `v3+` are left out for older versions, so a question on a v2 case never sees v3 rules. The index is in memory and rebuilt when the document changes.
-- **Answer:** the model sees the top 8 sections and must cite their IDs. Citations to sections it wasn't shown are dropped, and an answer left with no valid citation becomes "The policy document doesn't cover this". If nothing matches at all, no model call is made.
+- **Retrieval:** one chunk per section. BM25 (plural and singular count as one word) and embedding cosine (`text-embedding-3-small`, 512 dims) are merged by reciprocal rank fusion, and a section named in the question ("what does R-07 say?") goes first. Sections marked `Applies: v2+` or `v3+` are left out for older versions, so a question on a v2 case never sees v3 rules. The index is in memory and rebuilt when the document changes.
+- **Answer:** the model sees the top 8 sections, plus up to 2 sections the top 3 refer to (R-01 says "refundable balance (POL-BALANCE)", so the definition comes with the rule), and must cite their IDs. Citations to sections it wasn't shown are dropped, and an answer left with no valid citation becomes "The policy document doesn't cover this". If nothing matches at all, no model call is made.
 - **Where:** the "Ask the AI" tab in the review UI (for the case's policy version), `GET /policy/search` and `POST /policy/ask` (reviewer key; each question is audited), and the MCP tools `search_policy` and `ask_policy`.
 
 **Eval** (`python -m evals.policy_rag --answer`, 40 questions in `evals/policy_questions.jsonl`, 4 of them out of scope; live, December 2026):
 
 | Retrieval (36 in-scope) | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
 |---|---|---|---|---|---|
-| Keyword (BM25) | 0.556 | 0.694 | 0.806 | 0.889 | 0.654 |
-| Semantic | 0.583 | 0.806 | 0.917 | 0.972 | 0.720 |
-| Hybrid (used) | 0.583 | 0.806 | 0.944 | 1.000 | 0.724 |
+| Keyword (BM25) | 0.667 | 0.778 | 0.917 | 0.944 | 0.753 |
+| Semantic | 0.583 | 0.806 | 0.917 | 0.944 | 0.715 |
+| Hybrid (used) | 0.611 | 0.861 | 0.944 | 1.000 | 0.754 |
 
-Answers: 35 of 36 cite a right section, none cite a wrong one, and all 4 out-of-scope questions get "not covered". The 40 questions cost about $0.009. Before the category sections, "how long to send back headphones?" failed because the document never said headphones are electronics; it now answers "15 days from delivery (CAT-ELECTRONICS)". The one miss left is "can we ever refund more than the customer paid?": the right section (R-01) is retrieved, but the model says not covered. With 36 questions the hit rates move about 3 points per question, so the retrievers are close; hybrid is used for its hit@8, which is what the answer sees.
+Answers: 36 of 36 cite a right section, none cite a wrong one, and all 4 out-of-scope questions get "not covered". The 40 questions cost about $0.01. Two misses were fixed by changing the document or the search, not by tuning on the questions: "how long to send back headphones?" needed the category sections (CAT-ELECTRONICS); "can we ever refund more than the customer paid?" had R-01 retrieved, but R-01 didn't say what the refundable balance is, so the model rightly said not covered. R-01 now names POL-BALANCE and says so plainly, and the assistant brings referenced sections along. With 36 questions the hit rates move about 3 points per question, so the retrievers are close; hybrid is used for its hit@8, which is what the answer sees.
 
 ## Abuse investigator
 

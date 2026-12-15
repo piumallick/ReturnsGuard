@@ -47,8 +47,15 @@ class PolicyAnswer(BaseModel):
     citations: list[str] = Field(default_factory=list, max_length=8)
 
 
+def _singular(t: str) -> str:
+    """Plural and singular count as the same word ("discounts" matches "discount"). IDs and numbers stay."""
+    if len(t) > 3 and t.endswith("s") and not t.endswith("ss") and t.isalpha():
+        return t[:-3] + "y" if t.endswith("ies") else t[:-1]
+    return t
+
+
 def tokens(text: str) -> list[str]:
-    return [t for t in TOKEN.findall(text.lower()) if t not in STOP]
+    return [_singular(t) for t in TOKEN.findall(text.lower()) if t not in STOP]
 
 
 @dataclass
@@ -58,11 +65,12 @@ class Hit:
     keyword: float
     semantic: float | None
     named: bool = False
+    via: str | None = None      # shown because this retrieved section refers to it
 
     def passage(self) -> dict:
         s = self.section
         return {"id": s.id, "title": s.title, "group": s.parent, "text": s.text,
-                "applies_from": f"v{s.min_version}", "score": round(self.score, 4),
+                "applies_from": f"v{s.min_version}", "via": self.via, "score": round(self.score, 4),
                 "keyword": round(self.keyword, 3), "semantic": None if self.semantic is None else round(self.semantic, 3)}
 
 
@@ -109,6 +117,23 @@ class PolicyIndex:
             hits.append(Hit(self.sections[i], score + (1.0 if is_named else 0.0), kw[i], sem.get(i), is_named))
         hits.sort(key=lambda h: -h.score)
         return hits[:k]
+
+
+def with_references(hits: list[Hit], index: PolicyIndex, *, version: str | None, top: int = 3,
+                    extra: int = 2) -> list[Hit]:
+    """Add the sections the top hits refer to ("... (POL-BALANCE)"), so a rule arrives with the definition
+    it depends on. At most `extra` sections, only ones that apply to the version and aren't shown yet."""
+    by_id = {s.id: s for s in index.sections}
+    shown = {h.section.id for h in hits}
+    added: list[Hit] = []
+    for h in hits[:top]:
+        for ref in h.section.ids_mentioned:
+            sec = by_id.get(ref)
+            if len(added) >= extra or sec is None or ref in shown or not sec.applies_to(version):
+                continue
+            shown.add(ref)
+            added.append(Hit(sec, 0.0, 0.0, None, via=h.section.id))
+    return hits + added
 
 
 _index: PolicyIndex | None = None
@@ -161,10 +186,12 @@ async def ask(question: str, *, version: str | None = None, k: int = 8, router=N
 
     version = version or load_policy()["policy_version"]
     hits, cost = await search(question, version=version, k=k)
-    passages = [h.passage() for h in hits]
     if not hits or all(h.keyword == 0 and (h.semantic is None or h.semantic < 0.05) for h in hits):
         return {"question": question, "policy_version": version, "covered": False, "answer": NOT_COVERED,
-                "citations": [], "passages": passages, "cost_usd": cost, "model": None}
+                "citations": [], "passages": [h.passage() for h in hits], "cost_usd": cost, "model": None}
+    idx, _ = await get_index()
+    hits = with_references(hits, idx, version=version)
+    passages = [h.passage() for h in hits]
     ctx = {"question": question, "policy_version": version,
            "sections": [{"id": p["id"], "title": p["title"], "group": p["group"], "text": p["text"]} for p in passages]}
     res = await (router or get_router()).run("policy_qa", ctx, PolicyAnswer)

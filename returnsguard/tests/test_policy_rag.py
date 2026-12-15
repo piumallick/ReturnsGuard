@@ -75,7 +75,7 @@ def test_ask_end_to_end_offline(monkeypatch):
     rag._index = None
     res = asyncio.run(rag.ask("Can a final-sale item be refunded if it arrived damaged?", version="v3",
                               router=LLMRouter(fake)))
-    assert res["policy_version"] == "v3" and len(res["passages"]) == 8
+    assert res["policy_version"] == "v3" and 8 <= len(res["passages"]) <= 10
     assert res["covered"] and set(res["citations"]) <= {p["id"] for p in res["passages"]}
     rag._index = None
 
@@ -110,3 +110,21 @@ def test_a_product_name_finds_its_category_section():
     top = [h.section.id for h in idx.search("how long to send back headphones?", None, k=3)]
     assert "CAT-ELECTRONICS" in top
     assert idx.search("can opened make-up be returned?", None, k=3)[0].section.id == "CAT-BEAUTY"
+
+
+def test_a_rule_arrives_with_the_sections_it_refers_to():
+    idx = _keyword_index()
+    hits = idx.search("Can we ever refund more than the customer paid?", None, k=8)
+    assert hits[0].section.id == "R-01"
+    out = rag.with_references(hits, idx, version="v3")
+    ids = [h.section.id for h in out]
+    assert "POL-BALANCE" in ids and len(ids) == len(set(ids)) <= len(hits) + 2
+    assert next(h for h in out if h.section.id == "POL-BALANCE").via in {h.section.id for h in hits[:3]} \
+        or "POL-BALANCE" in [h.section.id for h in hits]
+    v2 = rag.with_references(idx.search("unconfirmed damage partial refund", None, version="v2", k=8), idx, version="v2")
+    assert "POL-UNCONFIRMED" not in [h.section.id for h in v2]
+
+
+def test_plural_and_singular_match():
+    assert rag.tokens("discounts and vouchers, deliveries") == rag.tokens("discount and voucher, delivery")
+    assert rag.tokens("R-01 glass $250 days") == ["r-01", "glass", "$250", "day"]   # IDs, numbers, -ss kept

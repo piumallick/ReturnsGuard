@@ -4,60 +4,58 @@
     "answer_k": 8,
     "keyword": {
       "questions": 36,
-      "hit@1": 0.556,
-      "hit@3": 0.694,
-      "hit@5": 0.806,
-      "hit@8": 0.889,
-      "mrr": 0.654
+      "hit@1": 0.667,
+      "hit@3": 0.778,
+      "hit@5": 0.917,
+      "hit@8": 0.944,
+      "mrr": 0.753
     },
     "hybrid": {
       "questions": 36,
-      "hit@1": 0.583,
-      "hit@3": 0.806,
+      "hit@1": 0.611,
+      "hit@3": 0.861,
       "hit@5": 0.944,
       "hit@8": 1.0,
-      "mrr": 0.724
+      "mrr": 0.754
     },
     "semantic": {
       "questions": 36,
       "hit@1": 0.583,
       "hit@3": 0.806,
       "hit@5": 0.917,
-      "hit@8": 0.972,
-      "mrr": 0.72
+      "hit@8": 0.944,
+      "mrr": 0.715
     },
     "hybrid_misses_top8": []
   },
   "answers": {
     "errors": 0,
-    "in_scope_answered_with_right_citation": "35/36",
-    "in_scope_said_not_covered": [
-      "Can we ever refund more than the customer paid?"
-    ],
+    "in_scope_answered_with_right_citation": "36/36",
+    "in_scope_said_not_covered": [],
     "in_scope_wrong_citation": [],
     "out_of_scope_said_not_covered": "4/4",
     "out_of_scope_answered": [],
     "uncited_dropped": 0,
-    "cost_usd": 0.00877,
+    "cost_usd": 0.00953,
     "samples": [
       {
         "q": "How long does a customer have to send back headphones?",
-        "answer": "Under v3, customers have 15 days from delivery to send back headphones (CAT-ELECTRONICS).",
+        "answer": "For v3, customers have 15 days from delivery to send back headphones. (CAT-ELECTRONICS)",
         "cited": [
           "CAT-ELECTRONICS"
         ]
       },
       {
         "q": "Do we charge a restocking fee when a laptop arrives broken?",
-        "answer": "No. A laptop is electronics, but no restocking fee is charged when the return reason is damaged or the inspection finds the item damaged (POL-FEE, CAT-ELECTRONICS).",
+        "answer": "No. For a laptop (electronics), the 15% restocking fee is waived when the return reason is damaged or the inspection finds the item damaged (v3; CAT-ELECTRONICS, POL-FEE).",
         "cited": [
-          "POL-FEE",
-          "CAT-ELECTRONICS"
+          "CAT-ELECTRONICS",
+          "POL-FEE"
         ]
       },
       {
         "q": "Can a final-sale dress be refunded if it came back with a torn seam?",
-        "answer": "Under v3, yes\u2014but only if the inspection found the dress damaged (for example, confirmed the torn seam). If the inspection did not find damage, the final-sale item must be denied. (R-03; EV-01)",
+        "answer": "Under v3, yes\u2014but only if the inspection found the torn seam and recorded the dress as damaged. Final-sale items are refundable only when inspection finds damage or the wrong item was sent; otherwise the claim must be denied (R-03). A claim contradicted by the inspection cannot receive a full refund, though a reviewer may decide otherwise (EV-01).",
         "cited": [
           "R-03",
           "EV-01"
@@ -65,9 +63,10 @@
       },
       {
         "q": "Is it ok to put a damaged item back on the shelf?",
-        "answer": "No. If inspection finds the item damaged, it may not be restocked or put back on the shelf. It must be liquidated, refurbished, returned to the vendor, or destroyed (R-04).",
+        "answer": "No. If the item was inspected as damaged, it may not be restocked. It must be liquidated, refurbished, returned to the vendor, or destroyed. For damaged electronics on the rules-only path, return it to the vendor instead of liquidating it (R-04, CAT-ELECTRONICS).",
         "cited": [
-          "R-04"
+          "R-04",
+          "CAT-ELECTRONICS"
         ]
       }
     ]

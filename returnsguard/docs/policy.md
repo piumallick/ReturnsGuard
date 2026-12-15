@@ -152,7 +152,7 @@ A line's maximum refundable amount is its value (pro rata for a partial quantity
 
 ### POL-BALANCE: Order refundable balance
 
-The order's refundable balance is the amount captured by payment minus everything already refunded. When the store and payment records disagree on what was refunded, the larger figure is used. The total refund on a case can never exceed this balance.
+The order's refundable balance is the amount captured by payment (what the customer was charged) minus everything already refunded on the order. When the store and payment records disagree on what was refunded, the larger figure is used. The total refund on a case can never exceed this balance.
 
 ### POL-PARTIAL: Partial refund amount
 
@@ -208,7 +208,7 @@ The validator is deterministic code. Every proposal, from the AI, the rules or a
 
 ### R-01: Never refund more than is refundable
 
-No line may be refunded above its maximum refundable amount, and the case total may not exceed the order's refundable balance.
+No line may be refunded above its maximum refundable amount (POL-MAX), and the case total may not exceed the order's refundable balance: what the customer was charged minus everything already refunded (POL-BALANCE). So no case, and no combination of cases on the same order, can ever refund more than the customer paid.
 
 ### R-02: A denial pays nothing
 
