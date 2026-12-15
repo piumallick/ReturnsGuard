@@ -1,4 +1,4 @@
-{"q": "How long does a customer have to send back headphones?", "expect": ["POL-WINDOW"], "also": ["POL-VERSIONS"]}
+{"q": "How long does a customer have to send back headphones?", "expect": ["POL-WINDOW", "CAT-ELECTRONICS"], "also": ["POL-VERSIONS"]}
 {"q": "Do we charge a restocking fee when a laptop arrives broken?", "expect": ["POL-FEE"]}
 {"q": "Can a final-sale dress be refunded if it came back with a torn seam?", "expect": ["R-03"], "also": ["POL-DENY-CODES"]}
 {"q": "Is it ok to put a damaged item back on the shelf?", "expect": ["R-04"]}
@@ -26,6 +26,14 @@
 {"q": "Which policy version applies to a case that was parked before v3 went live?", "expect": ["POL-VERSIONS"]}
 {"q": "Can the AI fully refund a wrong-item claim when the scanned SKU matches the order?", "expect": ["EV-01"], "also": ["POL-AMBIGUITY"]}
 {"q": "What happens if the inspection has no condition code?", "expect": ["GATE-CONDITION", "FR-05"]}
+{"q": "Is a smart watch counted as electronics or apparel for returns?", "expect": ["CAT-ELECTRONICS"], "also": ["CAT-APPAREL", "CAT-SOURCE"]}
+{"q": "What happens to a laptop that is returned damaged?", "expect": ["CAT-ELECTRONICS"], "also": ["R-04", "TIER-1", "POL-FEE", "POL-CONDITION"]}
+{"q": "Is there a restocking fee on returned boots?", "expect": ["CAT-FOOTWEAR"], "also": ["POL-FEE", "POL-VERSIONS"]}
+{"q": "How many days does a customer have to return a kettle?", "expect": ["CAT-HOME"], "also": ["POL-WINDOW", "POL-VERSIONS"]}
+{"q": "An order has a phone and a jacket. Which return window applies?", "expect": ["CAT-MIXED"], "also": ["CAT-ELECTRONICS", "CAT-APPAREL", "POL-WINDOW"]}
+{"q": "Can a customer return an opened lipstick?", "expect": ["CAT-BEAUTY"], "also": ["POL-CONDITION"]}
+{"q": "The customer says the item is electronics but the catalogue lists it as home. Which do we use?", "expect": ["CAT-SOURCE"], "also": ["CAT-ELECTRONICS", "CAT-HOME"]}
+{"q": "What happens if a product's category is not in the policy?", "expect": ["CAT-SOURCE"], "also": []}
 {"q": "Do we offer price matching if the item goes on sale after purchase?", "expect": [], "out_of_scope": true}
 {"q": "What is the policy for international shipping returns and customs duties?", "expect": [], "out_of_scope": true}
 {"q": "How many loyalty points does a customer lose when they return something?", "expect": [], "out_of_scope": true}

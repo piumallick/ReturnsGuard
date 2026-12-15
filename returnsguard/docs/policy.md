@@ -80,17 +80,71 @@ If the item has not reached the warehouse within the park timeout (14 days), the
 
 A case takes a lease lock on its order before gathering evidence and keeps it through any park or review. A second claim on the same order waits and retries every 30 seconds. The refundable balance is re-checked at payment time (R-09), so even an expired lock cannot cause a double refund.
 
+## Product categories
+
+Every product belongs to exactly one of five categories. The category sets a line's return window and restocking fee and, on the rules-only path, where a damaged item goes. Everything else (return reasons, condition grading, final sale, the tiers and the validator) works the same in every category.
+
+<!-- categories:start -->
+*Generated from the policy files (newest version, v3).*
+
+| Category | SKU prefix | Return window | Restocking fee | Damaged item, rules-only path |
+|---|---|---|---|---|
+| apparel | `APP-` | 30 days | 0% | liquidate |
+| beauty | `BEA-` | 30 days | 0% | liquidate |
+| electronics | `ELE-` | 15 days | 15% | return to vendor |
+| footwear | `FOO-` | 30 days | 0% | liquidate |
+| home | `HOM-` | 30 days | 0% | liquidate |
+<!-- categories:end -->
+
+### CAT-SOURCE: How a line's category is decided
+
+A line's category comes from the store's catalogue record for the SKU on the order, never from the customer's claim or note and never from the AI. SKUs start with their category's prefix (`ELE-0008` is electronics; see the table above). The example products in the sections below say where common products belong, to help people answer customers and spot catalogue mistakes. If an example and the catalogue disagree, the policy engine uses the catalogue: report the mismatch to the catalogue team rather than overriding it on a case. A line whose category is not in the case's policy version has no return window or fee, so the policy engine stops and the case goes to a person. Final sale is a flag on the product, not a category: an item in any category can be final sale (R-03).
+
+### CAT-MIXED: Orders with items from several categories
+
+Each line is judged by its own category. In one order with a phone and a jacket, the phone gets the electronics window and restocking fee and the jacket gets the apparel window and no fee (see the table above). The window is counted from the order's delivery date for every line, so one claim can deny a line as outside the window and refund another. The refunds of all lines together are still capped by the order's refundable balance (POL-BALANCE).
+
+### CAT-APPAREL: Apparel
+
+Clothing and worn accessories: tops, shirts, dresses, trousers, jeans, skirts, jackets and coats, knitwear, sportswear, swimwear, underwear, socks and nightwear; hats, scarves, gloves, belts, ties and bags. Shoes, boots and slippers are footwear; smart watches and fitness trackers are electronics. SKUs start with `APP-`.
+
+The return window is 30 days from delivery and the restocking fee is 0%. A garment the inspection grades as used (worn or washed, for example) gets a partial refund (POL-CONDITION). A damaged apparel item is never restocked (R-04); on the rules-only path it is liquidated.
+
+### CAT-FOOTWEAR: Footwear
+
+Shoes, trainers and sneakers, boots, sandals, heels, slippers and flip-flops, plus insoles and laces. Socks are apparel. SKUs start with `FOO-`.
+
+The return window is 30 days from delivery and the restocking fee is 0%. Shoes the inspection grades as used, such as worn outdoors, get a partial refund (POL-CONDITION). A damaged pair is never restocked (R-04); on the rules-only path it is liquidated.
+
+### CAT-ELECTRONICS: Electronics
+
+Phones, tablets, laptops and computers, monitors and TVs, headphones and earbuds, speakers, cameras, game consoles and controllers, smart watches and fitness trackers, e-readers and smart-home devices, and their accessories: chargers, cables, power banks, phone cases and screen protectors. Kitchen and household appliances are home; hair dryers, straighteners, electric shavers and electric toothbrushes are beauty. SKUs start with `ELE-`.
+
+The return window is 15 days from delivery, the shortest of any category, and the restocking fee is 15% of the line value. The fee is not charged when the reason is damaged, wrong_item or not_received, or when the inspection found the item damaged (POL-FEE). A partial refund is worked out on the value after the fee (POL-PARTIAL). A damaged electronics item is never restocked (R-04); on the rules-only path it goes back to the supplier (return to vendor) instead of being liquidated.
+
+### CAT-HOME: Home
+
+Kitchenware, cookware and tableware, bedding and towels, cushions, curtains and rugs, lamps and lighting, decor, storage and small furniture, and kitchen and household appliances such as kettles, toasters, blenders, coffee machines and vacuum cleaners. SKUs start with `HOM-`.
+
+The return window is 30 days from delivery and the restocking fee is 0%. A damaged home item is never restocked (R-04); on the rules-only path it is liquidated.
+
+### CAT-BEAUTY: Beauty
+
+Skincare, make-up, fragrance, hair care, bath and body products, nail products and beauty tools such as brushes and sponges, plus electric personal-care devices: hair dryers, straighteners, electric shavers and electric toothbrushes. SKUs start with `BEA-`.
+
+The return window is 30 days from delivery and the restocking fee is 0%. There is no separate hygiene rule for opened products: an opened or partly used item is graded by its condition like any other, so a used item gets a partial refund, not a denial (POL-CONDITION). A damaged beauty item is never restocked (R-04); on the rules-only path it is liquidated.
+
 ## What the policy engine works out
 
 The policy engine is deterministic code with no AI. For each returned line it works out the facts below; the AI and the validator both work from these facts.
 
 ### POL-WINDOW: Return window
 
-A line is inside the window if the claim was made within the category's return window, counted in days from delivery (see the values table). Not-received claims and orders with no delivery date are always inside the window. A line outside the window is denied as an objective fact (`outside_return_window`).
+A line is inside the window if the claim was made within the category's return window, counted in days from delivery (see the values table; the line's category comes from the catalogue, CAT-SOURCE). Not-received claims and orders with no delivery date are always inside the window. A line outside the window is denied as an objective fact (`outside_return_window`).
 
 ### POL-FEE: Restocking fee
 
-The restocking fee is a percentage of the line value by category (electronics 15%, other categories 0%; see the values table). No fee is charged when the reason is damaged, wrong_item or not_received, or when the inspection found the item damaged.
+The restocking fee is a percentage of the line value by category (electronics 15%, other categories 0%; see the values table and CAT-ELECTRONICS). No fee is charged when the reason is damaged, wrong_item or not_received, or when the inspection found the item damaged.
 
 ### POL-MAX: Maximum refundable per line
 
@@ -132,7 +186,7 @@ The engine lists conflicts and gaps that rule out the automatic fast path (Tier 
 
 ### TIER-1: Fast path (rules only)
 
-A case is Tier 1 when the policy facts are unambiguous, the risk score is below 0.2 and the maximum refundable is below $75 (see the values table). The rules alone produce the decision: objective denials are denied; damage the inspection did not confirm gets the policy partial refund (v3); otherwise a full refund of the maximum. Disposition: restock for items in good condition, liquidate damaged items (return to vendor for damaged electronics), none for items never received. No AI is used.
+A case is Tier 1 when the policy facts are unambiguous, the risk score is below 0.2 and the maximum refundable is below $75 (see the values table). The rules alone produce the decision: objective denials are denied; otherwise a full refund of the maximum. Damage the inspection did not confirm is never Tier 1, because the conflict rules out the fast path (POL-AMBIGUITY); it goes to Tier 2, where the policy partial refund is required (POL-UNCONFIRMED). Disposition: restock for items in good condition, liquidate damaged items (return to vendor for damaged electronics, CAT-ELECTRONICS), none for items never received. No AI is used.
 
 ### TIER-2: AI proposal with a confidence check
 

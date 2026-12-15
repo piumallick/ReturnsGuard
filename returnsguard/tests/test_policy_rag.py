@@ -85,3 +85,28 @@ def test_mcp_allows_only_the_policy_reads_and_the_ask():
     api = ReadOnlyApi("http://x", "r", "o")
     assert api._allowed("GET", "/policy/search") and api._allowed("POST", "/policy/ask")
     assert not api._allowed("POST", "/policy/search") and not api._allowed("GET", "/policy/reindex")
+
+
+def test_every_policy_category_has_a_section_that_states_its_numbers():
+    text = document.DOC.read_text(encoding="utf-8")
+    assert document.category_prose_match(text) == []
+    drifted = text.replace("The return window is 15 days", "The return window is 20 days")
+    assert any("CAT-ELECTRONICS" in p for p in document.category_prose_match(drifted))
+
+
+def test_the_catalogue_uses_only_policy_categories_and_their_sku_prefixes():
+    import csv
+
+    from returnguard.policy.loader import load_policy, policy_versions
+    products = list(csv.DictReader((SRC.parents[1] / "data" / "products.csv").open()))
+    cats = {p["category"] for p in products}
+    for v in policy_versions():
+        assert cats <= set(load_policy(v)["return_window_days"]), v
+    assert all(p["sku"].startswith(document.sku_prefix(p["category"]) + "-") for p in products)
+
+
+def test_a_product_name_finds_its_category_section():
+    idx = _keyword_index()
+    top = [h.section.id for h in idx.search("how long to send back headphones?", None, k=3)]
+    assert "CAT-ELECTRONICS" in top
+    assert idx.search("can opened make-up be returned?", None, k=3)[0].section.id == "CAT-BEAUTY"

@@ -139,26 +139,26 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 
 ## Policy document and assistant (RAG)
 
-`docs/policy.md` is every rule and check in one place: the refund policy by version, the tiers, the AI rules, the validator (R-01 to R-09, EV-01), the confidence gate, review, execution, and the customer-message rules (CM-01 to CM-08). Each section has a stable ID (`## R-04: Damaged items are never restocked`), and the IDs are the ones the code already uses.
+`docs/policy.md` is every rule and check in one place: the refund policy by version, the five product categories (what belongs in each, with its return window, restocking fee and where a damaged item goes; CAT-*), the tiers, the AI rules, the validator (R-01 to R-09, EV-01), the confidence gate, review, execution, and the customer-message rules (CM-01 to CM-08). Each section has a stable ID (`## R-04: Damaged items are never restocked`), and the IDs are the ones the code already uses.
 
 **It can't drift from the code.**
-- The numbers table between `<!-- values:start -->` and `<!-- values:end -->` is generated from `policy_v1.yaml` to `policy_v3.yaml`: run `python -m returnguard.policy.document` after changing a policy file.
-- `python -m returnguard.policy.document --check` fails if the table is stale or a number in the prose (like "above $250") no longer matches a policy file. The tests run the same check, and they also fail if the validator or tiers cite a rule ID the document doesn't have.
+- The values table (`<!-- values:start -->`) and the categories table (`<!-- categories:start -->`) are generated from `policy_v1.yaml` to `policy_v3.yaml`: run `python -m returnguard.policy.document` after changing a policy file.
+- `python -m returnguard.policy.document --check` fails if the table is stale or a number in the prose (like "above $250") no longer matches a policy file, including each category section's window, fee, SKU prefix and damaged-item route. The tests run the same check, and they also fail if the validator or tiers cite a rule ID the document doesn't have, or if the catalogue (`data/products.csv`) has a category the policy files don't.
 
 **The assistant** answers questions about the document, for people only. It is never in the decision path: the agent still decides from the policy YAMLs and the engine.
 - **Retrieval:** one chunk per section. BM25 and embedding cosine (`text-embedding-3-small`, 512 dims) are merged by reciprocal rank fusion, and a section named in the question ("what does R-07 say?") goes first. Sections marked `Applies: v2+` or `v3+` are left out for older versions, so a question on a v2 case never sees v3 rules. The index is in memory and rebuilt when the document changes.
 - **Answer:** the model sees the top 8 sections and must cite their IDs. Citations to sections it wasn't shown are dropped, and an answer left with no valid citation becomes "The policy document doesn't cover this". If nothing matches at all, no model call is made.
 - **Where:** the "Ask the AI" tab in the review UI (for the case's policy version), `GET /policy/search` and `POST /policy/ask` (reviewer key; each question is audited), and the MCP tools `search_policy` and `ask_policy`.
 
-**Eval** (`python -m evals.policy_rag --answer`, 32 questions in `evals/policy_questions.jsonl`, 4 of them out of scope; live, December 2026):
+**Eval** (`python -m evals.policy_rag --answer`, 40 questions in `evals/policy_questions.jsonl`, 4 of them out of scope; live, December 2026):
 
-| Retrieval (28 in-scope) | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
+| Retrieval (36 in-scope) | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
 |---|---|---|---|---|---|
-| Keyword (BM25) | 0.536 | 0.643 | 0.786 | 0.857 | 0.626 |
-| Semantic | 0.571 | 0.750 | 0.857 | 0.929 | 0.691 |
-| Hybrid (used) | 0.500 | 0.750 | 0.857 | 0.964 | 0.654 |
+| Keyword (BM25) | 0.556 | 0.694 | 0.806 | 0.889 | 0.654 |
+| Semantic | 0.583 | 0.806 | 0.917 | 0.972 | 0.720 |
+| Hybrid (used) | 0.583 | 0.806 | 0.944 | 1.000 | 0.724 |
 
-Answers: 26 of 28 cite a right section, none cite a wrong one, and all 4 out-of-scope questions get "not covered". The 32 questions cost about $0.007. The two misses: "send back headphones" (the document doesn't say headphones are electronics, so the window section isn't found) and "refund more than the customer paid" (the right section was retrieved, but the model said not covered). With 28 questions the hit rates move about 4 points per question, so the three retrievers are close; hybrid is used for its hit@8, which is what the answer sees.
+Answers: 35 of 36 cite a right section, none cite a wrong one, and all 4 out-of-scope questions get "not covered". The 40 questions cost about $0.009. Before the category sections, "how long to send back headphones?" failed because the document never said headphones are electronics; it now answers "15 days from delivery (CAT-ELECTRONICS)". The one miss left is "can we ever refund more than the customer paid?": the right section (R-01) is retrieved, but the model says not covered. With 36 questions the hit rates move about 3 points per question, so the retrievers are close; hybrid is used for its hit@8, which is what the answer sees.
 
 ## Abuse investigator
 

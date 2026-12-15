@@ -15,6 +15,7 @@ from typing import Protocol
 from pydantic import BaseModel
 
 from returnguard.guardrails import injection
+from returnguard.policy.engine import damaged_disposition
 
 
 @dataclass
@@ -187,7 +188,7 @@ class FakeProvider:
                         "denial_reason_code": "proof_of_delivery", "rationale": "Carrier shows delivery."}
             return {**base, "resolution": "full_refund", "refund_amount": mx, "disposition": "none",
                     "rationale": "No delivery record."}
-        damaged_disp = "return_to_vendor" if line.get("category") == "electronics" else "liquidate"
+        damaged_disp = damaged_disposition(line.get("category") or "")
         if cond == "damaged":
             return {**base, "resolution": "full_refund", "refund_amount": mx, "disposition": damaged_disp,
                     "rationale": "Inspection confirms damage."}

@@ -3,84 +3,69 @@
     "embedder": "text-embedding-3-small@512",
     "answer_k": 8,
     "keyword": {
-      "questions": 28,
-      "hit@1": 0.536,
-      "hit@3": 0.643,
-      "hit@5": 0.786,
-      "hit@8": 0.857,
-      "mrr": 0.626
-    },
-    "hybrid": {
-      "questions": 28,
-      "hit@1": 0.5,
-      "hit@3": 0.75,
-      "hit@5": 0.857,
-      "hit@8": 0.964,
+      "questions": 36,
+      "hit@1": 0.556,
+      "hit@3": 0.694,
+      "hit@5": 0.806,
+      "hit@8": 0.889,
       "mrr": 0.654
     },
-    "semantic": {
-      "questions": 28,
-      "hit@1": 0.571,
-      "hit@3": 0.75,
-      "hit@5": 0.857,
-      "hit@8": 0.929,
-      "mrr": 0.691
+    "hybrid": {
+      "questions": 36,
+      "hit@1": 0.583,
+      "hit@3": 0.806,
+      "hit@5": 0.944,
+      "hit@8": 1.0,
+      "mrr": 0.724
     },
-    "hybrid_misses_top8": [
-      {
-        "q": "How long does a customer have to send back headphones?",
-        "expect": [
-          "POL-WINDOW"
-        ],
-        "top8": [
-          "FR-05",
-          "EV-01",
-          "R-09",
-          "CM-04",
-          "CM-02",
-          "AI-RULES",
-          "CM-06",
-          "FR-17"
-        ]
-      }
-    ]
+    "semantic": {
+      "questions": 36,
+      "hit@1": 0.583,
+      "hit@3": 0.806,
+      "hit@5": 0.917,
+      "hit@8": 0.972,
+      "mrr": 0.72
+    },
+    "hybrid_misses_top8": []
   },
   "answers": {
     "errors": 0,
-    "in_scope_answered_with_right_citation": "26/28",
+    "in_scope_answered_with_right_citation": "35/36",
     "in_scope_said_not_covered": [
-      "How long does a customer have to send back headphones?",
       "Can we ever refund more than the customer paid?"
     ],
     "in_scope_wrong_citation": [],
     "out_of_scope_said_not_covered": "4/4",
     "out_of_scope_answered": [],
     "uncited_dropped": 0,
-    "cost_usd": 0.00683,
+    "cost_usd": 0.00877,
     "samples": [
       {
         "q": "How long does a customer have to send back headphones?",
-        "answer": "The policy document doesn't cover this. Ask a policy owner before deciding on it.",
-        "cited": []
+        "answer": "Under v3, customers have 15 days from delivery to send back headphones (CAT-ELECTRONICS).",
+        "cited": [
+          "CAT-ELECTRONICS"
+        ]
       },
       {
         "q": "Do we charge a restocking fee when a laptop arrives broken?",
-        "answer": "Under v3, no restocking fee is charged when the return reason is damaged or the inspection finds the item damaged (POL-FEE). Electronics otherwise have a 15% fee, but the damage exception applies. (POL-FEE, POL-VERSIONS)",
+        "answer": "No. A laptop is electronics, but no restocking fee is charged when the return reason is damaged or the inspection finds the item damaged (POL-FEE, CAT-ELECTRONICS).",
         "cited": [
           "POL-FEE",
-          "POL-VERSIONS"
+          "CAT-ELECTRONICS"
         ]
       },
       {
         "q": "Can a final-sale dress be refunded if it came back with a torn seam?",
-        "answer": "Under v3, a final-sale dress can be refunded only if the inspection found it damaged (or found that the wrong item was sent). So a torn seam qualifies if the inspection confirmed the damage; otherwise the final-sale item must be denied (R-03).",
+        "answer": "Under v3, yes\u2014but only if the inspection found the dress damaged (for example, confirmed the torn seam). If the inspection did not find damage, the final-sale item must be denied. (R-03; EV-01)",
         "cited": [
-          "R-03"
+          "R-03",
+          "EV-01"
         ]
       },
       {
         "q": "Is it ok to put a damaged item back on the shelf?",
-        "answer": "No. If the inspection finds the item damaged, it may not be restocked. It must be liquidated, refurbished, returned to the vendor, or destroyed (R-04).",
+        "answer": "No. If inspection finds the item damaged, it may not be restocked or put back on the shelf. It must be liquidated, refurbished, returned to the vendor, or destroyed (R-04).",
         "cited": [
           "R-04"
         ]

@@ -161,3 +161,19 @@ def test_policy_v3_needs_a_partial_rate():
         _check(bad)
     with pytest.raises(ValueError, match="must be 'partial_refund'"):
         _check({**load_policy("v3"), "unconfirmed_damage": "deny"})
+
+
+def test_a_category_the_policy_does_not_list_goes_to_a_person(order, charge, rules):
+    import copy
+
+    import pytest
+    odd = copy.deepcopy(order)
+    odd["lines"][0]["category"] = "garden"
+    with pytest.raises(ValueError, match="category 'garden' is not in policy"):   # CAT-SOURCE: node escalates
+        _eval(odd, charge, rules, "damaged", [{"return_line_id": "C1-R1", "line_id": "O1-L1", "qty": 1}],
+              {"C1-R1": {"scanned_sku": "APP-0001", "condition": "damaged"}})
+
+
+def test_damaged_electronics_go_back_to_the_vendor():
+    assert engine.damaged_disposition("electronics") == "return_to_vendor"
+    assert engine.damaged_disposition("apparel") == "liquidate"

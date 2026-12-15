@@ -21,6 +21,7 @@ from returnguard.policy.loader import load_policy, policy_versions
 
 DOC = Path(__file__).resolve().parents[3] / "docs" / "policy.md"
 START, END = "<!-- values:start -->", "<!-- values:end -->"
+CAT_START, CAT_END = "<!-- categories:start -->", "<!-- categories:end -->"
 HEADING = re.compile(r"^(#{2,3}) ([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*): (.+?)\s*$")
 APPLIES = re.compile(r"^Applies: v(\d+)\+\s*$", re.MULTILINE)
 
@@ -61,9 +62,53 @@ def values_table() -> str:
     return "\n".join(lines)
 
 
+def sku_prefix(category: str) -> str:
+    """The catalogue's SKU convention: the first three letters of the category (ELE-0008 is electronics)."""
+    return category[:3].upper()
+
+
+def categories_table() -> str:
+    from returnguard.policy.engine import damaged_disposition
+
+    latest = max(policy_versions(), key=_vkey)
+    r = load_policy(latest)
+    lines = [f"*Generated from the policy files (newest version, {latest}).*", "",
+             "| Category | SKU prefix | Return window | Restocking fee | Damaged item, rules-only path |",
+             "|---|---|---|---|---|"]
+    for c in sorted(r["return_window_days"]):
+        lines.append(f"| {c} | `{sku_prefix(c)}-` | {r['return_window_days'][c]} days | "
+                     f"{round(float(r['restocking_fee_rate'][c]) * 100):g}% | "
+                     f"{damaged_disposition(c).replace('_', ' ')} |")
+    return "\n".join(lines)
+
+
+def _fill(text: str, start: str, end: str, body: str) -> str:
+    a, b = text.index(start) + len(start), text.index(end)
+    return text[:a] + "\n" + body + "\n" + text[b:]
+
+
 def render(text: str) -> str:
-    a, b = text.index(START) + len(START), text.index(END)
-    return text[:a] + "\n" + values_table() + "\n" + text[b:]
+    return _fill(_fill(text, START, END, values_table()), CAT_START, CAT_END, categories_table())
+
+
+def category_prose_match(text: str) -> list[str]:
+    """Every category in the newest policy has a CAT-<NAME> section that states its window and fee."""
+    from returnguard.policy.engine import damaged_disposition
+
+    r = load_policy(max(policy_versions(), key=_vkey))
+    by_id = {s.id: s for s in sections(text)}
+    out = []
+    for c in sorted(r["return_window_days"]):
+        sec = by_id.get(f"CAT-{c.upper()}")
+        if sec is None:
+            out.append(f"no section CAT-{c.upper()} for the category '{c}'")
+            continue
+        for phrase in (f"return window is {r['return_window_days'][c]} days",
+                       f"restocking fee is {round(float(r['restocking_fee_rate'][c]) * 100):g}%",
+                       f"`{sku_prefix(c)}-`", damaged_disposition(c).replace("_", " ")):
+            if phrase not in sec.text:
+                out.append(f"CAT-{c.upper()} no longer says '{phrase}'")
+    return out
 
 
 def prose_numbers_match(text: str) -> list[str]:
@@ -80,7 +125,8 @@ def prose_numbers_match(text: str) -> list[str]:
     }
     if r.get("partial_refund_rate") is not None:
         expect[f"({round(float(r['partial_refund_rate']) * 100):g}%)"] = "partial refund rate"
-    return [f"the document no longer says '{s}' ({why})" for s, why in expect.items() if s not in text]
+    out = [f"the document no longer says '{s}' ({why})" for s, why in expect.items() if s not in text]
+    return out + category_prose_match(text)
 
 
 # ---------------------------------------------------------------- sections
@@ -150,7 +196,7 @@ def main() -> None:
     problems = prose_numbers_match(new)
     if a.check:
         if new != text:
-            problems.insert(0, "the generated values table is out of date: run python -m returnguard.policy.document")
+            problems.insert(0, "the generated tables are out of date: run python -m returnguard.policy.document")
         for p in problems:
             print(p)
         sys.exit(1 if problems else 0)

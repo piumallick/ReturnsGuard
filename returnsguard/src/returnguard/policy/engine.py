@@ -16,6 +16,12 @@ from returnguard.models import LineContext, PolicyResult
 OBJECTIVE_DENY_CODES = {"outside_return_window", "final_sale", "item_not_returned"}
 NO_FEE_REASONS = {"damaged", "wrong_item", "not_received"}
 GOOD_CONDITIONS = {"new", "like_new"}
+# Where a damaged item goes on the rules-only path; any other category is liquidated (docs/policy.md CAT-*).
+DAMAGED_DISPOSITION = {"electronics": "return_to_vendor"}
+
+
+def damaged_disposition(category: str) -> str:
+    return DAMAGED_DISPOSITION.get(category, "liquidate")
 
 
 def parse_ts(value: str | None) -> datetime | None:
@@ -74,6 +80,10 @@ def evaluate(
         if ol is None:
             raise ValueError(f"line {cl['line_id']} is not on order {order.get('order_id')}")
         category = ol["category"]
+        if category not in rules["return_window_days"] or category not in rules["restocking_fee_rate"]:
+            # A category the policy doesn't list has no window or fee: a person decides (CAT-SOURCE).
+            raise ValueError(f"line {cl['line_id']}: category '{category}' is not in policy "
+                             f"{rules['policy_version']}")
         reason = cl.get("reason_code") or claim_reason
         window = int(rules["return_window_days"][category])
         insp = inspections.get(cl["return_line_id"])
@@ -172,7 +182,7 @@ def deterministic_decision(policy: PolicyResult) -> dict:
         if c.reason_code == "not_received":
             disp = "none"
         elif c.condition == "damaged":
-            disp = "return_to_vendor" if c.category == "electronics" else "liquidate"
+            disp = damaged_disposition(c.category)
         else:
             disp = "restock"
         lines.append(dict(return_line_id=c.return_line_id, resolution="full_refund", refund_amount=c.max_refundable,
