@@ -4,7 +4,7 @@ Pydantic models (models.py) validate each value at the node that reads it."""
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Optional, TypedDict
+from typing import Annotated, TypedDict
 
 
 def merge_dicts(a: dict | None, b: dict | None) -> dict:
@@ -29,7 +29,7 @@ class ReturnCaseState(TypedDict, total=False):
     park_result: str                  # received | timeout
     fatal: str                        # evidence we cannot do without is missing
 
-    risk_score: Optional[float]
+    risk_score: float | None
     risk_reasons: list[str]
     risk_unavailable: bool
 
@@ -45,7 +45,7 @@ class ReturnCaseState(TypedDict, total=False):
     validation_failed: bool
     budget_exceeded: bool
 
-    confidence: Optional[float]
+    confidence: float | None
     confidence_parts: dict
     route: str                        # auto | human
     investigation: dict               # abuse investigator verdict (investigator.verdict), or its status

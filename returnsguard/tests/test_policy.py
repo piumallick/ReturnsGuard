@@ -1,9 +1,9 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from returnguard.models import PolicyResult
 from returnguard.policy import engine, tiers
 
-REQ = datetime(2026, 5, 10, tzinfo=timezone.utc)
+REQ = datetime(2026, 5, 10, tzinfo=UTC)
 
 
 def _eval(order, charge, rules, reason, lines, insp, when=REQ):
@@ -27,7 +27,7 @@ def test_restocking_fee_applies_to_electronics_not_as_described(order, charge, r
 
 
 def test_outside_window_is_objective_deny(order, charge, rules):
-    late = datetime(2026, 7, 1, tzinfo=timezone.utc)
+    late = datetime(2026, 7, 1, tzinfo=UTC)
     p = _eval(order, charge, rules, "late_return", [{"return_line_id": "C1-R1", "line_id": "O1-L1", "qty": 1}],
               {"C1-R1": {"scanned_sku": "APP-0001", "condition": "new"}}, when=late)
     assert p.lines[0].objective_deny_code == "outside_return_window"
@@ -53,7 +53,7 @@ def _policy(amount=40.0, unambiguous=True):
 
 
 def test_tier_routing(rules):
-    kw = dict(risk_unavailable=False, kill_switch=False, rules=rules, claim_reason="damaged", proof_of_delivery=True)
+    kw = {"risk_unavailable": False, "kill_switch": False, "rules": rules, "claim_reason": "damaged", "proof_of_delivery": True}
     assert tiers.route_tier(policy=_policy(40), risk_score=0.1, **kw).tier == 1
     assert tiers.route_tier(policy=_policy(120), risk_score=0.1, **kw).tier == 2
     assert tiers.route_tier(policy=_policy(40, False), risk_score=0.1, **kw).tier == 2
@@ -62,7 +62,7 @@ def test_tier_routing(rules):
 
 
 def test_risk_unavailable_and_kill_switch_force_tier3(rules):
-    base = dict(policy=_policy(40), rules=rules, claim_reason="damaged", proof_of_delivery=True)
+    base = {"policy": _policy(40), "rules": rules, "claim_reason": "damaged", "proof_of_delivery": True}
     assert tiers.route_tier(risk_score=None, risk_unavailable=True, kill_switch=False, **base).tier == 3
     assert tiers.route_tier(risk_score=0.1, risk_unavailable=False, kill_switch=True, **base).tier == 3
 

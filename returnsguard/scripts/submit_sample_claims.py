@@ -10,7 +10,7 @@ import sys
 import httpx
 
 sys.path.insert(0, os.path.dirname(__file__))
-from claims_from_dataset import load_claims  # noqa: E402
+from claims_from_dataset import load_claims
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--n", type=int, default=25)

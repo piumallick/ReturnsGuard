@@ -30,10 +30,10 @@ import math
 import os
 import random
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 N_CUSTOMERS, N_PRODUCTS, N_ORDERS, N_RETURNS, N_GOLDEN = 5000, 300, 40000, 6000, 400
-START, END = datetime(2025, 6, 1, tzinfo=timezone.utc), datetime(2026, 11, 20, tzinfo=timezone.utc)
+START, END = datetime(2025, 6, 1, tzinfo=UTC), datetime(2026, 11, 20, tzinfo=UTC)
 
 PERSONAS = [("normal", 0.93), ("serial_returner", 0.02), ("wardrober", 0.02),
             ("false_not_received", 0.015), ("legit_high_value", 0.015)]
@@ -273,11 +273,10 @@ def generate(out, seed):
             payments.append({"payment_event_id": f"PAY-{i:06d}-R1", "order_id": oid, "type": "refund",
                              "amount": prior_refund, "at": iso((delivered or placed) + timedelta(days=3))})
         order_lines_idx[oid] = olines
-    order_by_id = {o["order_id"]: o for o in orders}
 
     # Which orders get returns: personas raise the odds
     weight = {"normal": 1.0, "serial_returner": 12.0, "wardrober": 6.0, "false_not_received": 6.0, "legit_high_value": 4.0}
-    eligible = [o for o in orders if START + timedelta(days=20) < datetime.fromisoformat(o["placed_at"].replace("Z", "+00:00"))]
+    eligible = [o for o in orders if START + timedelta(days=20) < datetime.fromisoformat(o["placed_at"])]
     w = [weight[personas[o["customer_id"]]] for o in eligible]
     chosen, seen = [], set()
     while len(chosen) < N_RETURNS:
@@ -292,13 +291,11 @@ def generate(out, seed):
         case_id, cid = f"RC{k:05d}", o["customer_id"]
         persona = personas[cid]
         olines = order_lines_idx[o["order_id"]]
-        delivered = datetime.fromisoformat(o["delivered_at"].replace("Z", "+00:00")) if o["delivered_at"] else None
-        placed = datetime.fromisoformat(o["placed_at"].replace("Z", "+00:00"))
+        delivered = datetime.fromisoformat(o["delivered_at"]) if o["delivered_at"] else None
+        placed = datetime.fromisoformat(o["placed_at"])
 
         # Reason, shaped by persona and facts
-        if delivered is None:
-            reason = "not_received"
-        elif persona == "false_not_received" and rng.random() < 0.8:
+        if delivered is None or persona == "false_not_received" and rng.random() < 0.8:
             reason = "not_received"
         elif persona == "wardrober":
             reason = rng.choice(["not_as_described", "not_as_described", "damaged"])
@@ -384,7 +381,7 @@ def generate(out, seed):
     # ---- Reference labels for the golden set ----
     def label(c):
         o = c["order"]
-        tiers, line_labels = [], []
+        line_labels = []
         captured, prior = o["captured_amount"], o["refunded_to_date"]
         remaining = money(captured - prior)
         objective_deny = False
@@ -516,8 +513,7 @@ def generate(out, seed):
                                                                    "scanned_sku", "condition", "notes", "received_at"])
     write_csv(os.path.join(out, "risk_scores.csv"), risks, ["case_id", "risk_score", "top_reasons", "model_version"])
     with open(os.path.join(out, "wms_events.jsonl"), "w", encoding="utf-8") as f:
-        for e in events:
-            f.write(json.dumps(e) + "\n")
+        f.writelines(json.dumps(e) + "\n" for e in events)
     write_yaml(os.path.join(out, "policy_v1.yaml"), POLICY)
 
     return {"customers": len(customers), "products": len(products), "orders": len(orders), "order_lines": len(lines),

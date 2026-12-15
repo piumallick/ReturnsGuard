@@ -105,7 +105,7 @@ class LLMRouter:
                 return LLMResult(obj=obj, provider=provider.name, model=model, prompt_version=version,
                                  cost_usd=costs.cost_usd(model, raw.input_tokens, raw.output_tokens),
                                  latency_ms=int((time.perf_counter() - t0) * 1000), failover=i > 0)
-            except (asyncio.TimeoutError, ValidationError, json.JSONDecodeError, Exception) as exc:  # noqa: BLE001
+            except (TimeoutError, ValidationError, json.JSONDecodeError, Exception) as exc:  # noqa: BLE001
                 errors.append(f"{provider.name}/{model}: {type(exc).__name__}: {str(exc)[:200]}")
         raise LLMUnavailable("; ".join(errors))
 

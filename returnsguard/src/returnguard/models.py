@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -43,19 +42,19 @@ class Disposition(str, Enum):
 class ClaimLineIn(BaseModel):
     line_id: str = Field(min_length=1, max_length=64)
     qty: int = Field(ge=1, le=100)
-    reason_code: Optional[ClaimReason] = None
+    reason_code: ClaimReason | None = None
 
 
 class ClaimIn(BaseModel):
     """FR-01. `customer_note` is untrusted free text and never reaches the reasoner raw."""
-    case_id: Optional[str] = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    case_id: str | None = Field(default=None, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
     order_id: str = Field(min_length=1, max_length=40)
     customer_id: str = Field(min_length=1, max_length=40)
     reason: ClaimReason
     lines: list[ClaimLineIn] = Field(min_length=1, max_length=20)
     customer_note: str = Field(default="", max_length=4000)
     channel: str = Field(default="web", max_length=20)
-    requested_at: Optional[datetime] = None     # when the customer filed; defaults to receipt time
+    requested_at: datetime | None = None     # when the customer filed; defaults to receipt time
 
 
 # ---------------------------------------------------------------- small model output
@@ -98,21 +97,21 @@ class LineContext(BaseModel):
     qty: int
     line_total: float
     final_sale: bool
-    reason_code: Optional[str]
-    condition: Optional[str] = None
-    scanned_sku: Optional[str] = None
-    sku_matches: Optional[bool] = None
-    days_since_delivery: Optional[int] = None
+    reason_code: str | None
+    condition: str | None = None
+    scanned_sku: str | None = None
+    sku_matches: bool | None = None
+    days_since_delivery: int | None = None
     window_days: int
     within_window: bool
     restocking_fee: float
     max_refundable: float
     # Policy v2+: the only amount the system may pay as a partial refund on this line (None under v1).
-    partial_refund_amount: Optional[float] = None
+    partial_refund_amount: float | None = None
     # Policy v3+: the outcome policy sets for this line (e.g. partial_refund for a damaged claim the inspection
     # didn't confirm). The system must use it; a reviewer may decide otherwise.
     required_resolution: str | None = None
-    objective_deny_code: Optional[str] = None     # outside_return_window | final_sale
+    objective_deny_code: str | None = None     # outside_return_window | final_sale
     evidence_ids: list[str] = Field(default_factory=list)
 
 
@@ -132,7 +131,7 @@ class LineDecision(BaseModel):
     resolution: Resolution
     refund_amount: float = Field(ge=0)
     disposition: Disposition
-    denial_reason_code: Optional[str] = None
+    denial_reason_code: str | None = None
     rationale: str = Field(default="", max_length=500)
     evidence_ids: list[str] = Field(default_factory=list)
 
@@ -198,7 +197,7 @@ class ReviewAction(BaseModel):
     """FR-14."""
     reviewer_id: str = Field(min_length=1, max_length=64)
     action: str = Field(pattern=r"^(approve|edit|reject)$")
-    edited_decision: Optional[Decision] = None
+    edited_decision: Decision | None = None
     note: str = Field(default="", max_length=1000)
 
 

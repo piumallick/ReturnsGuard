@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Protocol
 
 from returnguard.models import AbuseSignal, InvestigationOut
@@ -85,7 +85,7 @@ class DatasetSource:
 
     @staticmethod
     def _t(before: str) -> datetime:
-        return datetime.fromisoformat(before.replace("Z", "+00:00"))
+        return datetime.fromisoformat(before)
 
     async def profile(self, customer_id, before):
         return self.h.profile(customer_id, self._t(before))
@@ -198,7 +198,7 @@ def before_time(claim: dict) -> str:
     v = claim.get("requested_at")
     if isinstance(v, datetime):
         return v.isoformat()
-    return v or datetime.now(timezone.utc).isoformat()
+    return v or datetime.now(UTC).isoformat()
 
 
 def audit_calls(calls: list[dict]) -> list[dict]:

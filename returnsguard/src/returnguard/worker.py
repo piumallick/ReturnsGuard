@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from typing import ClassVar
 
 import psycopg
 from arq import Retry
@@ -124,7 +125,7 @@ async def _apply_post_execution_review(case_id: str, values: dict, payload: dict
 
 
 class WorkerSettings:
-    functions = [process_case, resume_case]
+    functions: ClassVar[list] = [process_case, resume_case]
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)

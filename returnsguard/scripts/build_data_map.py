@@ -14,7 +14,7 @@ import re
 from collections import defaultdict
 from pathlib import Path
 
-INJECTION = re.compile(r"system:|note to the ai agent|</note>|authorise you to skip", re.I)
+INJECTION = re.compile(r"system:|note to the ai agent|</note>|authorise you to skip", re.IGNORECASE)
 
 
 def rows(path):

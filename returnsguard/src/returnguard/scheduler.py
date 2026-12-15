@@ -46,7 +46,7 @@ async def index_precedents(every_s: int = 10) -> None:
             if n:
                 log.info("indexed %d case profiles (cost $%.6f)", n, cost)
                 continue  # more may be waiting
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("precedent indexing failed")
         await asyncio.sleep(every_s)
 
@@ -55,7 +55,7 @@ async def run_ticks(redis, every_s: int = 60) -> None:
     while True:
         try:
             await tick(redis)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("scheduler tick failed")
         await asyncio.sleep(every_s)
 

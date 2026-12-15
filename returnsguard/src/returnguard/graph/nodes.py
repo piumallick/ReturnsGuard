@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from langgraph.types import interrupt
 
@@ -134,7 +134,7 @@ async def gather_context(state):
         rc.get_order(claim["order_id"]), rc.get_charge(claim["order_id"]), rc.get_inspections(case_id),
         rc.get_return_history(claim["customer_id"]), return_exceptions=True)
     names = ["order", "charge", "inspection", "history"]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     evidence: dict[str, dict] = {}
     payloads = {}
     for name, res in zip(names, results):
@@ -176,7 +176,7 @@ async def gather_context(state):
 # ---------------------------------------------------------------- 4. pause for the item
 
 async def park(state):
-    await db.set_case(state["case_id"], status="parked", parked_at=datetime.now(timezone.utc),
+    await db.set_case(state["case_id"], status="parked", parked_at=datetime.now(UTC),
                       cost_usd=round(state.get("cost_usd", 0.0), 6))  # a parked case may never finalize
     await db.audit(state["case_id"], "parked_awaiting_receipt", {"lines": state.get("pending_lines", [])})
     resume = interrupt({"waiting_for": "warehouse_receipt", "lines": state.get("pending_lines", [])})
@@ -500,8 +500,8 @@ async def hitl_review(state):
                 "decided_by": who, "review_errors": [], "route": "auto"}
     if not state.get("policy"):
         # Without order/payment evidence there is nothing to validate a refund against (R-01, R-05).
-        return {"review_errors": ["order or payment evidence is missing: only 'reject' is possible; "
-                                  "or retry the case once the systems are back"]}
+        return {"review_errors": [("order or payment evidence is missing: only 'reject' is possible; "
+                                   "or retry the case once the systems are back")]}
     decision = action.edited_decision if action.action == "edit" else (
         Decision.model_validate(state["decision"]) if state.get("decision") else None)
     if decision is None:

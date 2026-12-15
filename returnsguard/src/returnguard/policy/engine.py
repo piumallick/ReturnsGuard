@@ -8,8 +8,8 @@ denial (R-08).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-from typing import Iterable
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
 from returnguard.models import LineContext, PolicyResult
 
@@ -27,7 +27,7 @@ def damaged_disposition(category: str) -> str:
 def parse_ts(value: str | None) -> datetime | None:
     if not value:
         return None
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return datetime.fromisoformat(value)
 
 
 def norm_sku(sku: str | None) -> str | None:
@@ -62,7 +62,7 @@ def evaluate(
     charge:      payments payload with "captured_amount" and "refunded_total"
     inspections: return_line_id -> {"scanned_sku", "condition", ...}
     """
-    requested_at = requested_at or datetime.now(timezone.utc)
+    requested_at = requested_at or datetime.now(UTC)
     evidence_ids = evidence_ids or {}
     delivered_at = parse_ts(order.get("delivered_at"))
     order_lines = {ln["line_id"]: ln for ln in order.get("lines", [])}
@@ -167,10 +167,10 @@ def deterministic_decision(policy: PolicyResult) -> dict:
     lines = []
     for c in policy.lines:
         if c.objective_deny_code:
-            lines.append(dict(return_line_id=c.return_line_id, resolution="deny", refund_amount=0.0,
-                              disposition="none", denial_reason_code=c.objective_deny_code,
-                              rationale=f"Objective policy fact: {c.objective_deny_code.replace('_', ' ')}.",
-                              evidence_ids=c.evidence_ids))
+            lines.append({"return_line_id": c.return_line_id, "resolution": "deny", "refund_amount": 0.0,
+                              "disposition": "none", "denial_reason_code": c.objective_deny_code,
+                              "rationale": f"Objective policy fact: {c.objective_deny_code.replace('_', ' ')}.",
+                              "evidence_ids": c.evidence_ids})
             continue
         if c.required_resolution == "partial_refund" and c.partial_refund_amount is not None:
             lines.append({"return_line_id": c.return_line_id, "resolution": "partial_refund",
@@ -185,8 +185,8 @@ def deterministic_decision(policy: PolicyResult) -> dict:
             disp = damaged_disposition(c.category)
         else:
             disp = "restock"
-        lines.append(dict(return_line_id=c.return_line_id, resolution="full_refund", refund_amount=c.max_refundable,
-                          disposition=disp, denial_reason_code=None,
-                          rationale="Claim matches evidence and policy; refund the maximum allowed.",
-                          evidence_ids=c.evidence_ids))
+        lines.append({"return_line_id": c.return_line_id, "resolution": "full_refund", "refund_amount": c.max_refundable,
+                          "disposition": disp, "denial_reason_code": None,
+                          "rationale": "Claim matches evidence and policy; refund the maximum allowed.",
+                          "evidence_ids": c.evidence_ids})
     return {"lines": lines, "overall_rationale": "Tier 1: policy unambiguous, low risk, low amount.", "self_rating": 1.0}

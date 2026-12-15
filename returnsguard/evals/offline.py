@@ -22,19 +22,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from claims_from_dataset import load_claims  # noqa: E402
+from claims_from_dataset import load_claims
 
-from evals.metrics import compute, gate, scorecard_md  # noqa: E402
+from evals.metrics import compute, gate, scorecard_md
 from returnguard import investigator
 from returnguard.config import get_settings
-from returnguard.guardrails import confidence  # noqa: E402
-from returnguard.guardrails.validator import validate  # noqa: E402
-from returnguard.llm.providers import FakeProvider  # noqa: E402
+from returnguard.guardrails import confidence
+from returnguard.guardrails.validator import validate
+from returnguard.llm.providers import FakeProvider
 from returnguard.llm.router import LLMRouter
 from returnguard.mocks.history import CustomerHistory
-from returnguard.models import ClaimIn, Decision, InvestigationOut  # noqa: E402
-from returnguard.policy import engine, tiers  # noqa: E402
-from returnguard.policy.loader import load_policy  # noqa: E402
+from returnguard.models import ClaimIn, Decision, InvestigationOut
+from returnguard.policy import engine, tiers
+from returnguard.policy.loader import load_policy
 
 
 def _rows(data: Path, name: str):
@@ -44,7 +44,7 @@ def _rows(data: Path, name: str):
 
 class Fixtures:
     def __init__(self, data: Path):
-        b = lambda v: str(v).lower() == "true"  # noqa: E731
+        b = lambda v: str(v).lower() == "true"
         self.products = {p["sku"]: p for p in _rows(data, "products.csv")}
         self.orders = {o["order_id"]: o for o in _rows(data, "orders.csv")}
         self.lines = defaultdict(list)
@@ -157,8 +157,9 @@ def main():
     a = ap.parse_args()
     fx, rules, claims = Fixtures(Path(a.data)), load_policy(), load_claims(a.data)
     records = []
-    for line in open(a.golden, encoding="utf-8"):
-        label = json.loads(line)
+    with open(a.golden, encoding="utf-8") as fh:
+        golden = [json.loads(line) for line in fh]
+    for label in golden:
         res = run_case(fx, claims[label["case_id"]], rules, a.rules_only, a.investigator)
         records.append({"label": label, "route": res["route"], "decision": res["decision"], "latency_s": 0.0,
                         "cost_usd": 0.0, "escalation_reason": res.get("escalation_reason"),

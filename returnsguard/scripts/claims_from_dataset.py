@@ -6,7 +6,6 @@ import csv
 from collections import defaultdict
 from pathlib import Path
 
-
 KEYWORDS = [("not_received", ("never", "nothing arrived", "never showed", "never got")),
             ("wrong_item", ("wrong", "different", "not what i bought", "something else")),
             ("damaged", ("damaged", "broken", "cracked", "torn", "snapped")),

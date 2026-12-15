@@ -31,10 +31,10 @@ from psycopg.rows import dict_row
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from evals.metrics import _match  # noqa: E402
-from returnguard.config import get_settings  # noqa: E402
-from returnguard.guardrails import confidence  # noqa: E402
-from returnguard.policy.loader import load_policy  # noqa: E402
+from evals.metrics import _match
+from returnguard.config import get_settings
+from returnguard.guardrails import confidence
+from returnguard.policy.loader import load_policy
 
 PARTS = list(confidence.DEFAULT_WEIGHTS)
 STEP = 20  # 1 / 0.05

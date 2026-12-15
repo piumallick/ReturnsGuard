@@ -22,9 +22,9 @@ import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from claims_from_dataset import load_claims  # noqa: E402
+from claims_from_dataset import load_claims
 
-from evals.metrics import compute, gate, scorecard_md  # noqa: E402
+from evals.metrics import compute, gate, scorecard_md
 
 TERMINAL = {"resolved", "awaiting_review", "parked", "failed", "closed"}
 

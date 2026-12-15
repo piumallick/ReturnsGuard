@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from returnguard.execution.effects import build_effects, decision_id, idempotency_key
 from returnguard.guardrails import confidence, injection, pii
@@ -6,7 +6,7 @@ from returnguard.guardrails.validator import validate
 from returnguard.models import Decision
 from returnguard.policy import engine, tiers
 
-REQ = datetime(2026, 5, 10, tzinfo=timezone.utc)
+REQ = datetime(2026, 5, 10, tzinfo=UTC)
 EVID = {e: {"evidence_id": e, "source": e.split(":")[1]} for e in ("C1:order", "C1:charge", "C1:inspection:C1-R1")}
 
 
@@ -100,7 +100,7 @@ def test_gate_sends_inspected_item_without_condition_to_a_person(rules):
 
 def test_confidence_composite(monkeypatch):
     monkeypatch.setattr(confidence, "load_weights", lambda: dict(confidence.DEFAULT_WEIGHTS))
-    score, parts = confidence.composite(evidence_score=1.0, validation_attempts=0, consistency_score=1.0,
+    score, _parts = confidence.composite(evidence_score=1.0, validation_attempts=0, consistency_score=1.0,
                                         self_rating=1.0)
     assert score == 1.0
     retry, _ = confidence.composite(evidence_score=1.0, validation_attempts=1, consistency_score=1.0, self_rating=1.0)

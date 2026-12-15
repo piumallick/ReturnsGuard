@@ -23,7 +23,7 @@ def _read(data: Path, name: str) -> list[dict]:
 
 
 def _ts(v: str | None) -> datetime | None:
-    return datetime.fromisoformat(v.replace("Z", "+00:00")) if v else None
+    return datetime.fromisoformat(v) if v else None
 
 
 class CustomerHistory:

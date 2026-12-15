@@ -32,23 +32,23 @@ def build_effects(case_id: str, order_id: str, decision_id_: str, decision: Deci
     rows: list[dict] = []
     for line in decision.lines:
         if line.return_line_id in received_lines and line.disposition.value != "none":
-            rows.append(dict(step_no=1, effect_type="set_disposition", scope=line.return_line_id,
-                             payload={"case_id": case_id, "return_line_id": line.return_line_id,
-                                      "disposition": line.disposition.value}))
+            rows.append({"step_no": 1, "effect_type": "set_disposition", "scope": line.return_line_id,
+                             "payload": {"case_id": case_id, "return_line_id": line.return_line_id,
+                                      "disposition": line.disposition.value}})
     codes = sorted({ln.denial_reason_code for ln in decision.lines if ln.denial_reason_code})
-    rows.append(dict(step_no=2, effect_type="close_return", scope="case",
-                     payload={"case_id": case_id, "order_id": order_id,
-                              "resolution": decision.overall_resolution, "reason_codes": codes}))
+    rows.append({"step_no": 2, "effect_type": "close_return", "scope": "case",
+                     "payload": {"case_id": case_id, "order_id": order_id,
+                              "resolution": decision.overall_resolution, "reason_codes": codes}})
     total = decision.total_refund
     if total > 0:
         credit_only = all(ln.resolution.value in ("store_credit", "deny") for ln in decision.lines)
         effect = "store_credit" if credit_only else "refund"
-        rows.append(dict(step_no=3, effect_type=effect, scope="case",
-                         payload={"case_id": case_id, "order_id": order_id, "amount": total}))
+        rows.append({"step_no": 3, "effect_type": effect, "scope": "case",
+                         "payload": {"case_id": case_id, "order_id": order_id, "amount": total}})
     if customer_message:
-        rows.append(dict(step_no=4, effect_type="notify_customer", scope="case",
-                         payload={"case_id": case_id, "order_id": order_id, "customer_id": customer_id,
-                                  **customer_message}))
+        rows.append({"step_no": 4, "effect_type": "notify_customer", "scope": "case",
+                         "payload": {"case_id": case_id, "order_id": order_id, "customer_id": customer_id,
+                                  **customer_message}})
     for r in rows:
         r["idempotency_key"] = idempotency_key(case_id, decision_id_, r["effect_type"], r["scope"])
     return rows

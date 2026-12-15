@@ -3,7 +3,7 @@
 import asyncio
 import dataclasses
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -63,7 +63,7 @@ def test_history_never_shows_later_claims_or_customer_notes():
     h = CustomerHistory(DATA)
     cust = max(h.claims_by_customer, key=lambda c: len(h.claims_by_customer[c]))
     times = sorted(r["requested_at"] for r in h.claims_by_customer[cust])
-    cut = datetime.fromisoformat(times[len(times) // 2].replace("Z", "+00:00"))
+    cut = datetime.fromisoformat(times[len(times) // 2])
     claims = h.prior_claims(cust, cut, limit=20)
     assert claims and all(c["requested_at"] < times[len(times) // 2] for c in claims)
     assert h.profile(cust, cut)["claims_before"] == len([t for t in times if t < times[len(times) // 2]])
@@ -260,8 +260,8 @@ def test_graph_runs_the_investigator_between_the_gate_and_the_executor():
 
 
 def test_before_time_defaults_to_now():
-    t = datetime.fromisoformat(inv.before_time({}).replace("Z", "+00:00"))
-    assert abs((datetime.now(timezone.utc) - t).total_seconds()) < 5
+    t = datetime.fromisoformat(inv.before_time({}))
+    assert abs((datetime.now(UTC) - t).total_seconds()) < 5
 
 
 # ---------------------------------------------------------------- run alongside the votes
