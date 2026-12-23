@@ -44,6 +44,7 @@ Documents:
 | [`docs/policy.md`](docs/policy.md) | Every rule and check in one place, with stable section IDs. It is also what the policy assistant searches. |
 | [`docs/case-flow.md`](docs/case-flow.md) | The case graph and the payment relay, as Mermaid diagrams (policy v4.1). |
 | [`docs/data-architecture.md`](docs/data-architecture.md) | Data flow, tables (ER diagram), the policy-RAG data flow, and who may read or write what. |
+| [`docs/ReturnsGuard Agent — Solution Architecture.docx`](docs/ReturnsGuard%20Agent%20%E2%80%94%20Solution%20Architecture.docx) | The full solution architecture: decisions, agent design, data architecture, integrations, NFRs, deployment. Updated for policy v4.1 and the policy assistant. |
 | [`docs/data-map.html`](docs/data-map.html) | An animated map of the synthetic dataset. |
 
 The data map: pick any of the 6,000 claims by ID, from the example buttons or at random, and it walks the claim through every table join, shows the real row values, flags the planted problems (prompt injection, duplicate webhooks, missing inspections and more) and plots where the claim lands in the policy tiers. Open it in a browser straight from disk, or go to a claim directly with `data-map.html#RC00065`.
