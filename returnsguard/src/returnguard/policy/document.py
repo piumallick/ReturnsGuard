@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from returnguard.policy.loader import load_policy, policy_versions
+from returnguard.policy.loader import load_policy, policy_versions, version_key
 
 DOC = Path(__file__).resolve().parents[3] / "docs" / "policy.md"
 START, END = "<!-- values:start -->", "<!-- values:end -->"
@@ -26,8 +26,8 @@ HEADING = re.compile(r"^(#{2,3}) ([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*): (.+?)\s*$")
 APPLIES = re.compile(r"^Applies: v(\d+)\+\s*$", re.MULTILINE)
 
 
-def _vkey(v: str) -> int:
-    return int(re.sub(r"\D", "", v) or 0)
+def _vkey(v: str) -> float:
+    return version_key(v)
 
 
 def values_table() -> str:
@@ -137,7 +137,7 @@ class Section:
     title: str
     parent: str                 # the enclosing "##" heading, for context
     text: str                   # the section body, without the heading
-    min_version: int = 1        # "Applies: v2+" -> 2
+    min_version: float = 1        # "Applies: v2+" -> 2
     ids_mentioned: list[str] = field(default_factory=list)
 
     def applies_to(self, version: str | None) -> bool:

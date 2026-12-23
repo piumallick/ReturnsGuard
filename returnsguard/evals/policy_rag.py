@@ -46,25 +46,31 @@ def rank_metrics(ranked: list[list[str]], expected: list[list[str]]) -> dict:
             "mrr": round(sum(mrr) / len(mrr), 3) if mrr else None}
 
 
+def ver(q: dict) -> str:
+    """The policy version a question is asked under. The assistant filters sections by the case's version,
+    so questions run under v3 (the active version) unless they say otherwise ("version": "v4.1")."""
+    return q.get("version", "v3")
+
+
 async def retrieval(qs: list[dict]) -> dict:
     idx, _ = await policy_rag.get_index()
     embedder = get_embedder()
     vecs = (await embedder.embed([q["q"] for q in qs])).vectors if embedder and idx.vectors else [None] * len(qs)
     keyword_only = policy_rag.PolicyIndex(idx.doc_hash, idx.sections, None, None)
-    semantic_only = [sorted(range(len(idx.sections)),
+    semantic_only = [sorted((i for i, s in enumerate(idx.sections) if s.applies_to(ver(q))),
                             key=lambda i, v=v: -sum(a * b for a, b in zip(v, idx.vectors[i])))[:8] if v else []
-                     for v in vecs]
+                     for q, v in zip(qs, vecs)]
     exp = [q["expect"] for q in qs]
     out = {"embedder": idx.embed_model or "none", "answer_k": 8,
-           "keyword": rank_metrics([[h.section.id for h in keyword_only.search(q["q"], None, k=8)] for q in qs], exp),
-           "hybrid": rank_metrics([[h.section.id for h in idx.search(q["q"], v, k=8)] for q, v in zip(qs, vecs)], exp)}
+           "keyword": rank_metrics([[h.section.id for h in keyword_only.search(q["q"], None, version=ver(q), k=8)] for q in qs], exp),
+           "hybrid": rank_metrics([[h.section.id for h in idx.search(q["q"], v, version=ver(q), k=8)] for q, v in zip(qs, vecs)], exp)}
     if idx.vectors:
         out["semantic"] = rank_metrics([[idx.sections[i].id for i in r] for r in semantic_only], exp)
     misses = []
     for q, v in zip(qs, vecs):
         if not q["expect"]:
             continue
-        top = [h.section.id for h in idx.search(q["q"], v, k=8)]
+        top = [h.section.id for h in idx.search(q["q"], v, version=ver(q), k=8)]
         if not any(x in q["expect"] for x in top):
             misses.append({"q": q["q"], "expect": q["expect"], "top8": top})
     out["hybrid_misses_top8"] = misses

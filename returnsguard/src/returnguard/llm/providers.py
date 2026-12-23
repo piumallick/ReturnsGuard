@@ -192,7 +192,7 @@ class FakeProvider:
         if cond == "damaged":
             return {**base, "resolution": "full_refund", "refund_amount": mx, "disposition": damaged_disp,
                     "rationale": "Inspection confirms damage."}
-        if reason == "damaged" and cond is not None:
+        if line.get("required_resolution") == "partial_refund" or (reason == "damaged" and cond is not None):
             return {**base, "resolution": "partial_refund", "refund_amount": FakeProvider._half(line),
                     "disposition": "refurbish", "rationale": f"Claimed damaged, inspected '{cond}'."}
         if reason == "wrong_item":

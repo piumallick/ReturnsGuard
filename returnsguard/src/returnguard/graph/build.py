@@ -9,6 +9,8 @@ from returnguard.graph.state import ReturnCaseState
 
 
 def after_lock(state) -> str:
+    if state.get("fatal"):
+        return "prepare_case_file"      # waited too long for the order lock: a person decides
     return "gather_context" if state.get("lock_acquired") else END
 
 
@@ -19,7 +21,11 @@ def after_gather(state) -> str:
 
 
 def after_park(state) -> str:
-    return "close_not_received" if state.get("park_result") == "timeout" else "gather_context"
+    if state.get("park_result") == "timeout":
+        return "close_not_received"
+    if state.get("park_result") in ("transit_limit", "lost"):
+        return "risk_score"          # a person decides; skip the wait, the evidence is already gathered
+    return "gather_context"
 
 
 def after_policy(state) -> str:
@@ -55,6 +61,8 @@ def after_investigate(state) -> str:
 
 
 def after_review(state) -> str:
+    if state.get("awaiting_info"):
+        return "await_customer"
     return "hitl_review" if state.get("review_errors") else "executor"
 
 
@@ -62,14 +70,15 @@ def build_graph(checkpointer=None):
     g = StateGraph(ReturnCaseState)
     for name in ("intake", "acquire_order_lock", "gather_context", "park", "close_not_received", "risk_score",
                  "policy_engine", "tier_router", "propose_deterministic", "reasoner", "validator",
-                 "confidence_gate", "investigate", "prepare_case_file", "hitl_review", "executor", "finalize"):
+                 "confidence_gate", "investigate", "prepare_case_file", "hitl_review", "await_customer", "executor",
+                 "finalize"):
         g.add_node(name, getattr(n, name))
 
     g.add_edge(START, "intake")
     g.add_edge("intake", "acquire_order_lock")
-    g.add_conditional_edges("acquire_order_lock", after_lock, ["gather_context", END])
+    g.add_conditional_edges("acquire_order_lock", after_lock, ["gather_context", "prepare_case_file", END])
     g.add_conditional_edges("gather_context", after_gather, ["prepare_case_file", "park", "risk_score"])
-    g.add_conditional_edges("park", after_park, ["close_not_received", "gather_context"])
+    g.add_conditional_edges("park", after_park, ["close_not_received", "gather_context", "risk_score"])
     g.add_edge("close_not_received", "executor")
     g.add_edge("risk_score", "policy_engine")
     g.add_conditional_edges("policy_engine", after_policy, ["prepare_case_file", "tier_router"])
@@ -80,7 +89,8 @@ def build_graph(checkpointer=None):
     g.add_conditional_edges("confidence_gate", after_gate, ["investigate", "prepare_case_file"])
     g.add_conditional_edges("investigate", after_investigate, ["executor", "prepare_case_file"])
     g.add_edge("prepare_case_file", "hitl_review")
-    g.add_conditional_edges("hitl_review", after_review, ["hitl_review", "executor"])
+    g.add_conditional_edges("hitl_review", after_review, ["hitl_review", "await_customer", "executor"])
+    g.add_edge("await_customer", "hitl_review")
     g.add_edge("executor", "finalize")
     g.add_edge("finalize", END)
     return g.compile(checkpointer=checkpointer)

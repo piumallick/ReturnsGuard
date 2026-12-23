@@ -43,6 +43,18 @@ def test_sections_have_unique_ids_and_version_limits():
     assert by["R-03"].parent.startswith("The validator")
 
 
+def test_v4_sections_are_hidden_from_older_versions_and_every_cross_reference_resolves():
+    secs = document.sections()
+    ids = {s.id for s in secs}
+    v4 = [s for s in secs if s.min_version == 4]
+    assert {"POL-UNCONFIRMED-V4", "ALWAYS-HUMAN", "PAY-CB-01", "POL-ALLOC-01", "EXEC-RECHECK"} <= {s.id for s in v4}
+    assert all(not s.applies_to("v3") and s.applies_to("v4.1") for s in v4)
+    text = document.DOC.read_text(encoding="utf-8")
+    named = set(re.findall(r"\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+\b", text))
+    # STAT-* are statutory parameter names (a table in STAT-PARAMS); ELE-0008 is an example SKU
+    assert {i for i in named if not i.startswith("STAT-") and not re.search(r"-\d{4}$", i)} <= ids
+
+
 def _keyword_index():
     secs = document.sections()
     return rag.PolicyIndex(document.doc_hash(), secs)

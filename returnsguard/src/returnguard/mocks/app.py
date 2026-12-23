@@ -119,13 +119,23 @@ def get_order(order_id: str):
     lines = []
     for ln in S.lines[order_id]:
         p = S.products[ln["sku"]]
-        lines.append({"line_id": ln["line_id"], "sku": ln["sku"], "name": p["name"], "category": p["category"],
-                      "qty": int(ln["qty"]), "unit_price": float(ln["unit_price"]),
-                      "line_total": float(ln["line_total"]), "final_sale": _b(ln["final_sale"])})
+        line = {"line_id": ln["line_id"], "sku": ln["sku"], "name": p["name"], "category": p["category"],
+                "qty": int(ln["qty"]), "unit_price": float(ln["unit_price"]),
+                "line_total": float(ln["line_total"]), "final_sale": _b(ln["final_sale"])}
+        # Optional order_lines.csv columns (policy v4): the line's share of the order discount, fixed at order
+        # time, and a free gift that came with it. A blank cell means "not recorded".
+        for key in ("allocated_total", "gift_kept_value"):
+            if (ln.get(key) or "").strip():
+                line[key] = float(ln[key])
+        if (ln.get("gift_returned") or "").strip():
+            line["gift_returned"] = _b(ln["gift_returned"])
+        lines.append(line)
     refunded = float(o["refunded_to_date"]) + sum(r["amount"] for r in S.refunds[order_id])
     return {"order_id": order_id, "customer_id": o["customer_id"], "placed_at": o["placed_at"],
             "delivered_at": o["delivered_at"] or None, "carrier_proof_of_delivery": _b(o["carrier_proof_of_delivery"]),
             "captured_amount": float(o["captured_amount"]), "refunded_to_date": round(refunded, 2),
+            "shipping": float(o.get("shipping") or 0.0),
+            **({"discount_total": float(o["discount_total"])} if (o.get("discount_total") or "").strip() else {}),
             "lines": lines, "as_of": _now()}
 
 
@@ -228,8 +238,15 @@ def _charge(order_id: str) -> dict:
              for p in S.payments[order_id] if p["type"] == "refund"]
     live = [{"payment_event_id": r["id"], "amount": r["amount"], "at": r["at"]} for r in S.refunds[order_id]]
     refunds = prior + live
+    # Bank disputes (payments.csv types dispute_open / dispute_closed / chargeback_reversal, policy v4): open when
+    # the latest dispute event is an open; reversed money is what the bank has already taken back.
+    events = sorted((p for p in S.payments[order_id] if p["type"] in ("dispute_open", "dispute_closed")),
+                    key=lambda p: p["at"])
+    reversed_total = sum(float(p["amount"]) for p in S.payments[order_id] if p["type"] == "chargeback_reversal")
     return {"order_id": order_id, "captured_amount": float(o["captured_amount"]), "refunds": refunds,
-            "refunded_total": round(sum(r["amount"] for r in refunds), 2), "as_of": _now()}
+            "refunded_total": round(sum(r["amount"] for r in refunds), 2),
+            "bank_dispute_open": bool(events) and events[-1]["type"] == "dispute_open",
+            "bank_reversed_total": round(reversed_total, 2), "as_of": _now()}
 
 
 @app.get("/payments/charges/{order_id}")

@@ -61,7 +61,7 @@ class Settings:
     judge_model: str = field(default_factory=lambda: _env("JUDGE_MODEL", ""))
 
     # The policy version new cases are decided under (policy/policy_<version>.yaml). Older decisions keep theirs.
-    policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v3"))
+    policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v4.1"))
     data_dir: str = field(default_factory=lambda: _env("DATA_DIR", "./data"))
     fault_profile: str = field(default_factory=lambda: _env("FAULT_PROFILE", "none"))
 

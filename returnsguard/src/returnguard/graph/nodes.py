@@ -16,6 +16,7 @@ from returnguard.config import get_settings
 from returnguard.execution import lock
 from returnguard.execution.outbox import commit_decision
 from returnguard.guardrails import budget, confidence, injection
+from returnguard.guardrails.pii import mask
 from returnguard.guardrails.validator import validate, validate_customer_message
 from returnguard.llm.router import CaseFileOut, LLMUnavailable, get_router
 from returnguard.models import (
@@ -31,7 +32,7 @@ from returnguard.models import (
 )
 from returnguard.observability import span
 from returnguard.policy import engine, tiers
-from returnguard.policy.loader import case_policy
+from returnguard.policy.loader import case_policy, is_v4
 from returnguard.tools.clients import ReadClient
 
 log = logging.getLogger("returnguard.graph")
@@ -56,12 +57,17 @@ def _lines(state) -> list[dict]:
              "reason_code": ln.get("reason_code") or claim["reason"]} for n, ln in enumerate(claim["lines"], start=1)]
 
 
+def cost_cap(state) -> float:
+    """The per-case AI cost cap: from policy v4 the hard cap in the policy file ($0.15), before it the setting."""
+    rules = case_policy(state)
+    return float(rules["budget"]["hard_cap_per_case"]) if is_v4(rules) else get_settings().case_cost_cap_usd
+
+
 async def _llm(state, task: str, context: dict, out_model):
     """One LLM call with the per-case budget check. Returns (result | None, state updates)."""
-    s = get_settings()
     router = get_router()
     try:
-        budget.check(state.get("cost_usd", 0.0), s.case_cost_cap_usd, router.estimate(task, context))
+        budget.check(state.get("cost_usd", 0.0), cost_cap(state), router.estimate(task, context))
     except budget.BudgetExceeded as exc:
         return None, {"budget_exceeded": True, "escalation_reasons": [str(exc)]}
     try:
@@ -113,13 +119,26 @@ async def intake(state):
 
 # ---------------------------------------------------------------- 2. lock
 
+def lock_wait_exceeded(rules: dict, started: str | None, now: datetime) -> bool:
+    """LOOP-LIMITS (policy v4): a claim waits at most 30 minutes for the order lock, then a person decides."""
+    if not is_v4(rules) or not started:
+        return False
+    return now - datetime.fromisoformat(started) >= timedelta(minutes=rules["loop_limits"]["order_lock_wait"]["max_minutes"])
+
+
 async def acquire_order_lock(state):
     if state.get("lock_acquired"):
         return {}
     got = await lock.acquire(state["claim"]["order_id"], state["case_id"])
     if not got:
+        now = datetime.now(UTC)
+        started = state.get("lock_wait_started") or now.isoformat()
+        if lock_wait_exceeded(case_policy(state), started, now):
+            why = "the order lock was not free after 30 minutes (LOOP-LIMITS)"
+            await db.audit(state["case_id"], "order_lock_wait_exceeded", {"order_id": state["claim"]["order_id"]})
+            return {"lock_acquired": False, "status": "processing", "fatal": why, "escalation_reasons": [why]}
         await db.audit(state["case_id"], "requeued_order_locked", {"order_id": state["claim"]["order_id"]})
-        return {"lock_acquired": False, "status": "requeued"}
+        return {"lock_acquired": False, "status": "requeued", "lock_wait_started": started}
     # Overwrite a "requeued" left by an earlier attempt: park interrupts before it returns a status,
     # and a stale "requeued" made the worker retry a parked case until it gave up, still holding the lock.
     return {"lock_acquired": True, "status": "processing"}
@@ -175,6 +194,11 @@ async def gather_context(state):
 
 # ---------------------------------------------------------------- 4. pause for the item
 
+PARK_HUMAN = {
+    "transit_limit": "the parcel is not at the warehouse 30 days after the carrier's acceptance scan (TRANSIT-LIMIT)",
+    "lost": "the carrier reports the parcel lost after accepting it (TRANSIT-LIMIT)",
+}
+
 async def park(state):
     await db.set_case(state["case_id"], status="parked", parked_at=datetime.now(UTC),
                       cost_usd=round(state.get("cost_usd", 0.0), 6))  # a parked case may never finalize
@@ -183,7 +207,10 @@ async def park(state):
     event = (resume or {}).get("event", "received")
     await db.set_case(state["case_id"], status="processing")
     await db.audit(state["case_id"], "resumed", {"event": event})
-    return {"park_result": event, "status": "processing"}
+    out = {"park_result": event, "status": "processing"}
+    if event in ("transit_limit", "lost"):
+        out["escalation_reasons"] = [PARK_HUMAN[event]]
+    return out
 
 
 async def close_not_received(state):
@@ -225,6 +252,10 @@ async def policy_engine(state):
             rules=case_policy(state), requested_at=claim.requested_at, evidence_ids=eids)
     except ValueError as exc:
         return {"fatal": str(exc), "escalation_reasons": [f"policy engine: {exc}"]}
+    mismatch = engine.note_mismatch(case_policy(state), claim.reason.value, (state.get("facts") or {}).get("claimed_issue"))
+    if mismatch:
+        result.ambiguity_reasons.append(mismatch)
+        result.unambiguous = False
     return {"policy": result.model_dump(mode="json")}
 
 
@@ -234,8 +265,11 @@ async def tier_router(state):
     t = tiers.route_tier(policy=policy, risk_score=state.get("risk_score"),
                          risk_unavailable=state.get("risk_unavailable", False), kill_switch=await db.kill_switch_on(),
                          rules=case_policy(state), claim_reason=state["claim"]["reason"],
-                         proof_of_delivery=bool(state["order"].get("carrier_proof_of_delivery")))
+                         proof_of_delivery=bool(state["order"].get("carrier_proof_of_delivery")),
+                         manipulation=bool(state.get("manipulation_flagged")))
     tier = t.tier
+    if state.get("park_result") in PARK_HUMAN:       # a lost or overdue parcel is never denied automatically
+        tier, t.reasons = 3, [PARK_HUMAN[state["park_result"]]]
     if tier == 1 and s.eval_no_fast_path:
         tier = 2
     await db.set_case(state["case_id"], tier=tier)
@@ -257,7 +291,8 @@ def _case_context(state) -> dict:
     policy = state["policy"]
     pod = bool(state["order"].get("carrier_proof_of_delivery"))
     lines = [{**ln, "proof_of_delivery": pod} for ln in policy["lines"]]
-    return {"intake_facts": state.get("facts", {}), "claim_reason": state["claim"]["reason"], "lines": lines,
+    return {"policy_version": policy.get("policy_version"), "intake_facts": state.get("facts", {}),
+            "claim_reason": state["claim"]["reason"], "lines": lines,
             "order_refundable_balance": policy["order_refundable_balance"],
             "total_max_refundable": policy["total_max_refundable"],
             "ambiguity_reasons": policy.get("ambiguity_reasons", []),
@@ -313,7 +348,8 @@ def _speculate_investigation(state, decision: Decision, rules: dict) -> bool:
         decision=decision, tier=state["tier"], risk_score=state.get("risk_score"),
         risk_unavailable=state.get("risk_unavailable", False), confidence=1.0,
         validation_failed=state.get("validation_failed", False), kill_switch=False,
-        budget_exceeded=state.get("budget_exceeded", False), rules=rules, policy_lines=state["policy"]["lines"])
+        budget_exceeded=state.get("budget_exceeded", False), rules=rules, policy_lines=state["policy"]["lines"],
+        human_reasons=state["policy"].get("human_reasons"))
     return not hard
 
 
@@ -350,16 +386,22 @@ async def confidence_gate(state):
         else:
             await run_votes()
     max_by_line = {ln["return_line_id"]: float(ln["max_refundable"]) for ln in policy["lines"]}
-    score, parts = confidence.composite(
-        evidence_score=ev_score, validation_attempts=state.get("attempts", 0),
-        consistency_score=1.0 if state["tier"] == 1 else confidence.consistency(decision, votes, max_by_line),
-        self_rating=decision.self_rating)
+    agreement = 1.0 if state["tier"] == 1 else confidence.consistency(decision, votes, max_by_line)
+    if is_v4(rules):
+        score, parts = confidence.composite_v4(
+            evidence_score=ev_score, consistency_score=agreement,
+            validation_passed=not state.get("validation_failed", False),
+            weights=rules["confidence"]["weights"])
+    else:
+        score, parts = confidence.composite(
+            evidence_score=ev_score, validation_attempts=state.get("attempts", 0),
+            consistency_score=agreement, self_rating=decision.self_rating)
     reasons = tiers.human_required(
         decision=decision, tier=state["tier"], risk_score=state.get("risk_score"),
         risk_unavailable=state.get("risk_unavailable", False), confidence=score,
         validation_failed=state.get("validation_failed", False), kill_switch=await db.kill_switch_on(),
         budget_exceeded=state.get("budget_exceeded", False) or updates.get("budget_exceeded", False), rules=rules,
-        policy_lines=policy["lines"])
+        policy_lines=policy["lines"], human_reasons=policy.get("human_reasons"))
     route = "human" if reasons else "auto"
     await db.set_case(state["case_id"], composite_confidence=score)
     await db.audit(state["case_id"], "confidence_gate", {"score": score, "parts": parts, "route": route,
@@ -412,7 +454,7 @@ async def _run_investigation(state, *, speculative: bool = False) -> dict:
                                trigger_reasons=why)
     router = get_router()
     try:
-        budget.check(state.get("cost_usd", 0.0), s.case_cost_cap_usd, router.estimate("investigator", ctx) * 3)
+        budget.check(state.get("cost_usd", 0.0), cost_cap(state), router.estimate("investigator", ctx) * 3)
     except budget.BudgetExceeded as exc:
         await db.audit(case_id, "abuse_investigation", {"status": "skipped_budget", "error": str(exc)})
         return {"investigation": {"status": "skipped_budget"}}
@@ -490,6 +532,8 @@ async def hitl_review(state):
                            action.edited_decision.model_dump(mode="json") if action.edited_decision else None)
     await db.audit(state["case_id"], "human_review", {"reviewer": action.reviewer_id, "action": action.action})
     who = f"human:{action.reviewer_id}"
+    if action.action == "request_info":
+        return await _ask_customer(state, action)
     if action.action == "reject":
         lines = [{"return_line_id": ln["return_line_id"], "resolution": "deny", "refund_amount": 0.0,
                   "disposition": "restock" if ln["return_line_id"] in state.get("inspections", {}) else "none",
@@ -514,6 +558,39 @@ async def hitl_review(state):
     final = decision.model_dump(mode="json")
     await _remember_review(state, review_id, action, final["lines"])
     return {"decision": final, "decided_by": who, "review_errors": [], "route": "auto"}
+
+
+async def _ask_customer(state, action) -> dict:
+    """REV-ACTIONS / LOOP-LIMITS (policy v4.1): a reviewer may ask the customer for more information once per case."""
+    rules = case_policy(state)
+    if not is_v4(rules):
+        return {"review_errors": ["asking the customer for information needs policy v4.1 or later"]}
+    if state.get("info_requested"):
+        return {"review_errors": ["the customer was already asked once for this case; decide on the evidence held"]}
+    if not action.note.strip():
+        return {"review_errors": ["write the question for the customer in the note"]}
+    await db.set_case(state["case_id"], status="awaiting_customer", info_requested_at=datetime.now(UTC),
+                      info_question=action.note[:1000])
+    await db.audit(state["case_id"], "info_requested", {"reviewer": action.reviewer_id,
+                                                         "reply_days": rules["loop_limits"]["reviewer_info_request"]["reply_days"]})
+    return {"info_requested": True, "awaiting_info": True, "review_errors": [], "status": "awaiting_customer"}
+
+
+async def await_customer(state):
+    """Wait for the customer's reply, or for the reply period to end (scheduler), then go back to the reviewer.
+    Without a reply the reviewer decides on the evidence already held."""
+    payload = interrupt({"waiting_for": "customer_reply", "case_id": state["case_id"]})
+    replied = (payload or {}).get("event") == "customer_reply"
+    text = None
+    if replied:
+        text = mask((payload or {}).get("text", ""))[:2000]
+        if injection.detect(text):
+            text = injection.sanitize(text)       # screened like any customer text; nothing here reaches a model
+    case = await db.get_case(state["case_id"]) or {}
+    cf = {**(case.get("case_file") or {}), "customer_reply": text, "info_outcome": "reply" if replied else "no_reply"}
+    await db.set_case(state["case_id"], status="awaiting_review", case_file=cf, info_reply=text)
+    await db.audit(state["case_id"], "info_reply_received" if replied else "info_reply_timeout", {})
+    return {"awaiting_info": False, "customer_reply": text, "status": "awaiting_review"}
 
 
 async def _remember_review(state, review_id: str, action, human_lines: list[dict]) -> None:

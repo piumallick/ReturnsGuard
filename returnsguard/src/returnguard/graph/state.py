@@ -21,6 +21,7 @@ class ReturnCaseState(TypedDict, total=False):
     llm_unavailable: bool
 
     lock_acquired: bool
+    lock_wait_started: str            # ISO time of the first requeue on a busy order (policy v4: 30-minute limit)
     evidence: Annotated[dict, merge_dicts]   # evidence_id -> EvidenceItem dict
     order: dict
     charge: dict
@@ -51,6 +52,9 @@ class ReturnCaseState(TypedDict, total=False):
     investigation: dict               # abuse investigator verdict (investigator.verdict), or its status
 
     case_file: str
+    info_requested: bool              # a reviewer already asked the customer a question (once per case, v4.1)
+    awaiting_info: bool
+    customer_reply: str | None
     review_errors: list[str]
     review: dict
 

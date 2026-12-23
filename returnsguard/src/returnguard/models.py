@@ -13,6 +13,13 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class ClaimReason(str, Enum):
+    # Policy v4+ reason codes (RC-FAULT-01). Each carries a fault in the policy file.
+    remorse = "remorse"
+    fit_issue = "fit_issue"
+    defect_doa = "defect_doa"
+    carrier_damage = "carrier_damage"
+    # Older codes stay accepted: v1 to v3 cases use them, and v4 reads "damaged" as defect_doa (RC-LEGACY-01)
+    # and "late_return" as a plain changed-mind claim (lateness is computed, never claimed).
     damaged = "damaged"
     wrong_item = "wrong_item"
     not_as_described = "not_as_described"
@@ -112,6 +119,11 @@ class LineContext(BaseModel):
     # didn't confirm). The system must use it; a reviewer may decide otherwise.
     required_resolution: str | None = None
     objective_deny_code: str | None = None     # outside_return_window | final_sale
+    # Policy v4+: who is at fault for the reason (buyer, merchant, carrier, evidence), a kept free gift's stated
+    # value deducted from this line, and the discount-allocated line value the amount was worked from.
+    fault: str | None = None
+    gift_deduction: float = 0.0
+    shipping_refund: float = 0.0          # v4+: this line's share of original shipping, included in max_refundable
     evidence_ids: list[str] = Field(default_factory=list)
 
 
@@ -122,6 +134,10 @@ class PolicyResult(BaseModel):
     total_max_refundable: float
     unambiguous: bool
     ambiguity_reasons: list[str] = Field(default_factory=list)
+    # Policy v4+: facts that always send the case to a person (open bank dispute, missing discount allocation,
+    # a wrong-item claim whose scanned SKU matches the order). Empty before v4.
+    human_reasons: list[str] = Field(default_factory=list)
+    bank_dispute_open: bool = False
 
 
 # ---------------------------------------------------------------- decisions
@@ -196,9 +212,15 @@ class ValidationResult(BaseModel):
 class ReviewAction(BaseModel):
     """FR-14."""
     reviewer_id: str = Field(min_length=1, max_length=64)
-    action: str = Field(pattern=r"^(approve|edit|reject)$")
+    action: str = Field(pattern=r"^(approve|edit|reject|request_info)$")
     edited_decision: Decision | None = None
     note: str = Field(default="", max_length=1000)
+
+
+class CustomerReply(BaseModel):
+    """The customer's answer to a reviewer's question (policy v4.1, REV-ACTIONS). Untrusted text: it is masked and
+    screened before a reviewer sees it, and no model reads it."""
+    message: str = Field(min_length=1, max_length=2000)
 
 
 class ReviewerQuestion(BaseModel):

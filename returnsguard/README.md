@@ -77,7 +77,7 @@ The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%
 | BR-08, R-07 (kill switch) | `settings` table; `tiers.py` forces humans; the relay runs only human-approved effects |
 | FR-03 (manipulation) | `guardrails/injection.py` plus the injection classifier prompt |
 | FR-20, PII | `observability.py` (LangSmith), `guardrails/pii.py`; every prompt and trace is masked |
-| BR-11 (policy as config) | `policy/policy_v1.yaml` to `policy_v3.yaml` (`POLICY_VERSION`, default `v3`), pinned per case |
+| BR-11 (policy as config) | `policy/policy_v1.yaml` to `policy_v4.1.yaml` (`POLICY_VERSION`, default `v4.1`), pinned per case |
 | A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
 | Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |
 | Reviewer aid: similar past cases | `precedents.py`, `llm/embeddings.py`, `case_profile` table (pgvector) |
@@ -142,7 +142,7 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 `docs/policy.md` is every rule and check in one place: the refund policy by version, the five product categories (what belongs in each, with its return window, restocking fee and where a damaged item goes; CAT-*), the tiers, the AI rules, the validator (R-01 to R-09, EV-01), the confidence gate, review, execution, and the customer-message rules (CM-01 to CM-08). Each section has a stable ID (`## R-04: Damaged items are never restocked`), and the IDs are the ones the code already uses.
 
 **It can't drift from the code.**
-- The values table (`<!-- values:start -->`) and the categories table (`<!-- categories:start -->`) are generated from `policy_v1.yaml` to `policy_v3.yaml`: run `python -m returnguard.policy.document` after changing a policy file.
+- The values table (`<!-- values:start -->`) and the categories table (`<!-- categories:start -->`) are generated from `policy_v1.yaml` to `policy_v4.1.yaml`: run `python -m returnguard.policy.document` after changing a policy file.
 - `python -m returnguard.policy.document --check` fails if the table is stale or a number in the prose (like "above $250") no longer matches a policy file, including each category section's window, fee, SKU prefix and damaged-item route. The tests run the same check, and they also fail if the validator or tiers cite a rule ID the document doesn't have, or if the catalogue (`data/products.csv`) has a category the policy files don't.
 - Three test files tie key sentences to behaviour: each test quotes a sentence from a section and runs the code it describes, so rewording the sentence or changing the behaviour fails the test.
   - `tests/test_policy_claims.py`: the policy engine, tiers, gate and validator.
@@ -300,7 +300,7 @@ src/returnguard/
   review_memory.py       reviewer-correction memory (record, patterns); never read by the AI
   investigator.py        abuse investigator: tools, trigger, citation check, one-way verdict
   policy_rag.py          policy assistant: hybrid retrieval over docs/policy.md, grounded answers
-  policy/                engine.py, tiers.py, loader.py, preview.py, document.py, policy_v1.yaml to policy_v3.yaml
+  policy/                engine.py, tiers.py, loader.py, preview.py, document.py, policy_v1.yaml to policy_v4.1.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
   execution/             lock, effects, outbox, relay, saga

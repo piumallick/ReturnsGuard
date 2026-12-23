@@ -35,7 +35,7 @@ def insp(condition="new", sku="APP-0001"):
     return {"scanned_sku": sku, "condition": condition}
 
 
-def evaluate(order, charge, reason, lines, inspections, *, version=None, when=REQ) -> PolicyResult:
+def evaluate(order, charge, reason, lines, inspections, *, version="v3", when=REQ) -> PolicyResult:
     return engine.evaluate(claim_reason=reason, claim_lines=lines, case_id="C1", order=order, charge=charge,
                            inspections=inspections, rules=load_policy(version), requested_at=when,
                            evidence_ids=EIDS)

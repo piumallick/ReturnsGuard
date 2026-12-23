@@ -164,7 +164,7 @@ def test_the_cost_cap_sends_the_case_to_a_person(monkeypatch):
             raise AssertionError("no AI call past the cap")
 
     monkeypatch.setattr(nodes, "get_router", lambda: Router())
-    res, updates = asyncio.run(nodes._llm({"case_id": "C1", "cost_usd": 0.045}, "reasoner", {}, None))
+    res, updates = asyncio.run(nodes._llm({"case_id": "C1", "cost_usd": 0.045, "policy_version": "v3"}, "reasoner", {}, None))
     assert res is None and updates["budget_exceeded"]
 
 

@@ -72,7 +72,7 @@ class Fixtures:
         return {"order_id": oid, "delivered_at": o["delivered_at"] or None,
                 "carrier_proof_of_delivery": self.b(o["carrier_proof_of_delivery"]),
                 "captured_amount": float(o["captured_amount"]), "refunded_to_date": float(o["refunded_to_date"]),
-                "lines": self.lines[oid]}
+                "shipping": float(o.get("shipping") or 0.0), "lines": self.lines[oid]}
 
 
 async def investigate_offline(fx: Fixtures, claim: dict, policy: dict, insp: dict, decision: Decision,
@@ -149,13 +149,16 @@ def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool, investiga
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--golden", default=str(ROOT / "data/truth/golden.jsonl"))
+    ap.add_argument("--golden", default=None,
+                    help="default: golden.jsonl, or golden_v4.jsonl (python scripts/relabel_v4.py) for policy v4 and later")
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "evals/scorecard_offline.md"))
+    ap.add_argument("--policy-version", default="v3", help="v3 (default) or v4.1: each has its own reference labels")
     ap.add_argument("--rules-only", action="store_true", help="baseline B1: no AI reasoning")
     ap.add_argument("--investigator", action="store_true", help="add the abuse investigator (fake rules stand-in)")
     a = ap.parse_args()
-    fx, rules, claims = Fixtures(Path(a.data)), load_policy(), load_claims(a.data)
+    fx, rules, claims = Fixtures(Path(a.data)), load_policy(a.policy_version), load_claims(a.data)
+    a.golden = a.golden or str(ROOT / "data/truth" / ("golden_v4.jsonl" if "reason_codes" in rules else "golden.jsonl"))
     records = []
     with open(a.golden, encoding="utf-8") as fh:
         golden = [json.loads(line) for line in fh]

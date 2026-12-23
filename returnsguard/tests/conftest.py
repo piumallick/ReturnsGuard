@@ -5,7 +5,8 @@ from returnguard.policy.loader import load_policy
 
 @pytest.fixture
 def rules():
-    return load_policy()
+    # The older tests assert v3 behaviour; the v4.1 rules have their own tests (test_policy_v4.py).
+    return load_policy("v3")
 
 
 @pytest.fixture

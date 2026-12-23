@@ -10,6 +10,7 @@ import re
 
 from returnguard.guardrails.pii import mask
 from returnguard.models import CustomerMessage, Decision, PolicyResult, ValidationResult
+from returnguard.policy.engine import DAMAGE_REASONS
 
 EPS = 0.005
 
@@ -78,7 +79,7 @@ def validate(decision: Decision, policy: PolicyResult, evidence: dict[str, dict]
 
         # EV-01 evidence consistency (BR-03): the system may not fully refund a claim the inspection contradicts
         if not decided_by_human and res in ("full_refund", "store_credit"):
-            if c.reason_code == "damaged" and c.condition not in (None, "damaged"):
+            if c.reason_code in DAMAGE_REASONS and c.condition not in (None, "damaged"):
                 errors.append(f"{c.return_line_id}: claimed damaged but inspected as '{c.condition}'; a full refund "
                               f"is not supported by the evidence (EV-01).")
             if c.reason_code == "wrong_item" and c.sku_matches is True:

@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from returnguard import db, policy_rag, precedents, review_memory
 from returnguard.config import get_settings
 from returnguard.llm.router import LLMUnavailable, get_router
-from returnguard.models import ClaimIn, ReviewAction, ReviewerAnswer, ReviewerQuestion
+from returnguard.models import ClaimIn, CustomerReply, ReviewAction, ReviewerAnswer, ReviewerQuestion
 from returnguard.observability import setup_tracing
 from returnguard.policy import preview as policy_preview
 
@@ -68,6 +68,17 @@ async def submit_claim(claim: ClaimIn, request: Request):
     return {"case_id": case_id, "status": case["status"], "duplicate": not created}
 
 
+@app.post("/claims/{case_id}/reply", status_code=202, dependencies=[Depends(intake_auth)])
+async def customer_reply(case_id: str, reply: CustomerReply, request: Request):
+    """The customer's answer to a reviewer's question (policy v4.1). Accepted only while the case waits for it."""
+    case = await db.get_case(case_id)
+    if not case or case["status"] != "awaiting_customer":
+        raise HTTPException(409, "no question is waiting for this case")
+    await request.app.state.redis.enqueue_job("resume_case", case_id, {"event": "customer_reply", "text": reply.message},
+                                              _job_id=f"reply-{case_id}")
+    return {"queued": True}
+
+
 @app.get("/claims/{case_id}", dependencies=[Depends(intake_auth)])
 async def claim_status(case_id: str):
     case = await db.get_case(case_id)
@@ -90,6 +101,9 @@ async def claim_status(case_id: str):
 
 # ---------------------------------------------------------------- WMS webhook (FR-07)
 
+WMS_EVENTS = {"return.received", "return.carrier_accepted", "return.lost"}
+
+
 @app.post("/webhooks/wms")
 async def wms_webhook(request: Request, x_signature: str = Header(default="")):
     raw = await request.body()
@@ -97,7 +111,8 @@ async def wms_webhook(request: Request, x_signature: str = Header(default="")):
     if not hmac.compare_digest(x_signature, expected):
         raise HTTPException(401, "bad signature")
     event = json.loads(raw)
-    if event.get("type") != "return.received" or not event.get("event_id") or not event.get("case_id"):
+    if (event.get("type") not in WMS_EVENTS or not event.get("event_id") or not event.get("case_id")
+            or (event["type"] == "return.carrier_accepted" and not event.get("at"))):
         raise HTTPException(422, "unsupported event")
     async with db.conn() as c:
         cur = await c.execute("INSERT INTO webhook_seen (event_id) VALUES (%s) ON CONFLICT DO NOTHING RETURNING event_id",
@@ -106,8 +121,14 @@ async def wms_webhook(request: Request, x_signature: str = Header(default="")):
     if not fresh:
         return {"duplicate": True}
     case = await db.get_case(event["case_id"])
-    if case and case["status"] == "parked":
-        await request.app.state.redis.enqueue_job("resume_case", event["case_id"], {"event": "received"},
+    if event["type"] == "return.carrier_accepted":
+        # TRANSIT-LIMIT: the carrier's scan stops the 14-day clock and starts the 30-day transit limit.
+        async with db.conn() as c:
+            await c.execute("UPDATE return_case SET carrier_accepted_at = %s WHERE case_id = %s "
+                            "AND carrier_accepted_at IS NULL", (event["at"], event["case_id"]))
+    elif case and case["status"] == "parked":
+        resume = {"return.received": "received", "return.lost": "lost"}[event["type"]]
+        await request.app.state.redis.enqueue_job("resume_case", event["case_id"], {"event": resume},
                                                   _job_id=f"resume-{event['event_id']}")
     await db.audit(event["case_id"], "wms_event", {"event_id": event["event_id"], "type": event["type"]})
     return {"duplicate": False}
@@ -260,7 +281,7 @@ class PolicyQuestion(BaseModel):
     reviewer_id: str = Field(min_length=1, max_length=64)
     question: str = Field(min_length=3, max_length=500)
     case_id: str | None = Field(default=None, max_length=64)   # answer under this case's policy version
-    policy_version: str | None = Field(default=None, pattern=r"^v\d+$")
+    policy_version: str | None = Field(default=None, pattern=r"^v\d+(\.\d+)?$")
 
 
 async def _version_for(case_id: str | None, version: str | None) -> str | None:

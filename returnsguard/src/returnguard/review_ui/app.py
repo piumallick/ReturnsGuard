@@ -558,6 +558,18 @@ with right:
         if st.button("✏️ Change the decision", width="stretch", key=f"edit-{case_id}"):
             st.session_state[f"editing-{case_id}"] = True
         st.caption("Set your own outcome and amount per item. Checked against policy first.")
+        if not cf.get("customer_reply") and case.get("status") == "awaiting_review":
+            with st.popover("❓ Ask the customer", width="stretch"):
+                st.markdown("**Ask the customer one question?**")
+                st.caption("You can ask once per case. Write the question in the note above. The customer has 7 days "
+                           "to reply; after that you decide on the evidence you have.")
+                if st.button("Send the question", key=f"ask-{case_id}"):
+                    act("request_info", f"{case_id}: question sent. The case is on hold until the customer replies "
+                                        "or 7 days pass.")
+        if cf.get("customer_reply"):
+            st.info("Customer's reply: " + cf["customer_reply"])
+        elif cf.get("info_outcome") == "no_reply":
+            st.warning("The customer did not reply within 7 days. Decide on the evidence you hold.")
         with st.popover("⛔ Reject the claim", width="stretch"):
             st.markdown("**Deny every item with no refund?**")
             st.caption("The customer will be told the claim was declined. Add a note above saying why.")

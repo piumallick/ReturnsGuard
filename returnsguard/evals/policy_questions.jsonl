@@ -38,3 +38,18 @@
 {"q": "What is the policy for international shipping returns and customs duties?", "expect": [], "out_of_scope": true}
 {"q": "How many loyalty points does a customer lose when they return something?", "expect": [], "out_of_scope": true}
 {"q": "Can customers exchange an item for a different colour instead of a refund?", "expect": [], "out_of_scope": true}
+{"q": "A customer says headphones arrived faulty but inspection found them like new. What do they get?", "expect": ["POL-UNCONFIRMED-V4"], "also": ["RC-FAULT-01", "EX-SCENARIOS"], "version": "v4.1"}
+{"q": "How is a coupon split across the items in an order when only one item is returned?", "expect": ["POL-ALLOC-01"], "also": ["PROMO-EXAMPLES"], "version": "v4.1"}
+{"q": "The customer returns the item that earned a free gift but keeps the gift. What is deducted?", "expect": ["POL-GWP-01"], "also": ["PROMO-EXAMPLES"], "version": "v4.1"}
+{"q": "The customer's bank opened a dispute on the order. Can the refund still be sent automatically?", "expect": ["PAY-CB-01"], "also": ["ALWAYS-HUMAN"], "version": "v4.1"}
+{"q": "How long does a customer have to hand the parcel to the carrier, and what if it never reaches the warehouse?", "expect": ["TRANSIT-LIMIT"], "also": ["RET-PROCESS", "TIMEOUT-14"], "version": "v4.1"}
+{"q": "Which cases always go to a person whatever the confidence score is?", "expect": ["ALWAYS-HUMAN"], "also": ["GATE-HARD", "R-06"], "version": "v4.1"}
+{"q": "The kill switch is turned on after a refund was approved but before it was paid. What happens?", "expect": ["EXEC-RECHECK"], "also": ["R-07", "R-09"], "version": "v4.1"}
+{"q": "Which claim reasons mean the merchant is at fault?", "expect": ["RC-FAULT-01"], "also": ["RC-FAULT-02"], "version": "v4.1"}
+{"q": "Who may grant a goodwill refund above policy, and up to how much?", "expect": ["AUTH-LIMITS"], "also": ["REV-ACTIONS"]}
+{"q": "Can a customer appeal a decision, and who decides the appeal?", "expect": ["APPEALS"]}
+{"q": "How long do we keep inspection photos and chat transcripts?", "expect": ["RECORDS"]}
+{"q": "Do customers in Quebec get a different electronics warranty period?", "expect": ["STAT-REGIONS"], "also": ["STAT-PARAMS"]}
+{"q": "Can a customer swap a pair of shoes for another size?", "expect": ["RET-EXCHANGE"]}
+{"q": "Do we refuse to take back swimwear or underwear for hygiene reasons?", "expect": ["FS-FLAG"], "also": ["POL-CONDITION"]}
+{"q": "What does a condition of used mean for a pair of running shoes?", "expect": ["INSP-CODES"], "also": ["POL-CONDITION"]}

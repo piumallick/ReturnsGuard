@@ -24,6 +24,7 @@ from returnguard import db
 from returnguard.execution import lock
 from returnguard.execution.saga import compensate
 from returnguard.observability import setup_tracing, span
+from returnguard.policy.loader import load_policy
 from returnguard.tools.breaker import CircuitOpen
 from returnguard.tools.clients import WriteClient
 
@@ -51,6 +52,41 @@ UPDATE outbox SET status = 'in_flight', attempts = attempts + 1, updated_at = no
 RETURNING outbox.*
 """
 
+def recheck_stops(rules: dict, *, decided_by: str, kill_switch: bool, dispute_open: bool) -> list[str]:
+    """Policy v4 (EXEC-RECHECK, R-09, PAY-CB-04): just before money moves, read the kill switch and the bank-dispute
+    status again. If either now blocks automatic payment, nothing is paid and a person decides. A decision a
+    person made is not stopped: the reviewer already knew about the dispute, and R-07 lets approved decisions run."""
+    checks = rules.get("execution_recheck", {}).get("before_any_money_step", [])
+    if decided_by.startswith("human:"):
+        return []
+    out = []
+    if "kill_switch" in checks and kill_switch:
+        out.append("the kill switch is on: nothing is paid and a person decides (R-07, R-09)")
+    if "bank_dispute_status" in checks and dispute_open:
+        out.append("the order has an open bank dispute: nothing is paid and a person decides (PAY-CB-04)")
+    return out
+
+
+async def _recheck(client: WriteClient, row: dict) -> float:
+    """The last look before a refund: balance (R-09, all versions), then kill switch and dispute (v4+)."""
+    charge = await client.charge(row["payload"]["order_id"])
+    async with db.conn() as c:
+        cur = await c.execute("SELECT decided_by, policy_version FROM decision WHERE decision_id = %s",
+                              (row["decision_id"],))
+        dec = await cur.fetchone()
+    if dec:
+        try:
+            rules = load_policy(dec["policy_version"])
+        except FileNotFoundError:
+            rules = {}
+        stops = recheck_stops(rules, decided_by=dec["decided_by"] or "", kill_switch=await db.kill_switch_on(),
+                              dispute_open=bool(charge.get("bank_dispute_open")))
+        if stops:
+            raise ValueError("; ".join(stops))
+    return round(float(charge["captured_amount"]) - float(charge["refunded_total"])
+                 - float(charge.get("bank_reversed_total", 0.0)), 2)
+
+
 def _permanent(exc: Exception) -> bool:
     return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (400, 403, 404, 409, 422)
 
@@ -60,7 +96,7 @@ async def process_row(client: WriteClient, row: dict) -> None:
     with span("relay.effect", case_id=case_id, effect=row["effect_type"], step=row["step_no"]):
         try:
             if row["effect_type"] == "refund":
-                balance = await client.refundable_balance(row["payload"]["order_id"])
+                balance = await _recheck(client, row)
                 if row["payload"]["amount"] > balance + 0.005:
                     raise ValueError(f"refund {row['payload']['amount']} exceeds current refundable balance {balance}")
             await client.apply(row["effect_type"], row["payload"], key)

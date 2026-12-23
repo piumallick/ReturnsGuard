@@ -29,6 +29,7 @@ from returnguard.policy.loader import case_policy
 
 log = logging.getLogger("returnguard.worker")
 REQUEUE_DELAY_S = 30
+CUSTOMER_EVENTS = {"customer_reply", "reply_timeout"}
 CHECKPOINT_SETUP_LOCK = 0x52470001   # advisory-lock key for checkpointer migrations ("RG" + 1)
 
 
@@ -86,7 +87,9 @@ async def resume_case(ctx, case_id: str, payload: dict):
     snapshot = await graph.aget_state(_config(case_id))
     if snapshot.next:
         waiting = snapshot.next[0]
-        if ("event" in payload and waiting != "park") or ("action" in payload and waiting != "hitl_review"):
+        customer_event = payload.get("event") in CUSTOMER_EVENTS
+        if (("event" in payload and waiting != ("await_customer" if customer_event else "park"))
+                or ("action" in payload and waiting != "hitl_review")):
             await db.audit(case_id, "resume_ignored", {"waiting_at": waiting, "payload_kind": list(payload)[:1]})
             return
         with span("case.resume", case_id=case_id, event=str(payload.get("event") or payload.get("action"))):
@@ -131,4 +134,4 @@ class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 20
     job_timeout = 300
-    max_tries = 50          # lock requeues use Retry; each retry waits REQUEUE_DELAY_S
+    max_tries = 70          # lock requeues use Retry; each waits REQUEUE_DELAY_S (30 s): 70 tries outlast the 30-minute lock wait

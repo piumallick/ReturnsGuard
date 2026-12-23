@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS return_case (
         --                 case holds the order lock and this one is requeued)
         -- processing      the graph is running
         -- parked          waiting for the warehouse "item received" webhook (times out after 14 days)
+        -- awaiting_customer a reviewer asked the customer for more information (v4.1: once, 7 days to reply)
         -- awaiting_review waiting for a person (also where a compensated execution failure lands)
         -- executing       decision committed; the relay is working through its outbox rows
         -- resolved        every outbox step finished; order lock released
@@ -37,6 +38,12 @@ CREATE TABLE IF NOT EXISTS return_case (
     parked_at             timestamptz,
     resolved_at           timestamptz
 );
+-- Policy v4.1 (TRANSIT-LIMIT, REV-ACTIONS): the carrier's acceptance scan stops the 14-day clock and starts the 30-day
+-- transit limit; a reviewer may ask the customer for more information once, and the customer has 7 days to reply.
+ALTER TABLE return_case ADD COLUMN IF NOT EXISTS carrier_accepted_at timestamptz;
+ALTER TABLE return_case ADD COLUMN IF NOT EXISTS info_requested_at   timestamptz;
+ALTER TABLE return_case ADD COLUMN IF NOT EXISTS info_question       text;
+ALTER TABLE return_case ADD COLUMN IF NOT EXISTS info_reply          text;
 CREATE INDEX IF NOT EXISTS return_case_status_idx ON return_case (status);
 CREATE INDEX IF NOT EXISTS return_case_order_idx ON return_case (order_id);
 
@@ -81,7 +88,7 @@ CREATE TABLE IF NOT EXISTS human_review (
     review_id    text PRIMARY KEY,
     case_id      text NOT NULL REFERENCES return_case(case_id),
     reviewer_id  text NOT NULL,
-    action       text NOT NULL,        -- approve | edit | reject
+    action       text NOT NULL,        -- approve | edit | reject | request_info
     edits        jsonb,
     reviewed_at  timestamptz NOT NULL DEFAULT now()
 );
@@ -99,7 +106,7 @@ CREATE TABLE IF NOT EXISTS review_feedback (
     case_id         text NOT NULL,
     source          text NOT NULL,         -- review | post_execution_review | eval_seed
     reviewer_id     text NOT NULL,
-    action          text NOT NULL,         -- approve | edit | reject
+    action          text NOT NULL,         -- approve | edit | reject | request_info
     changed         boolean NOT NULL,      -- the person's decision differs from the AI's proposal
     change_kind     text NOT NULL,         -- none | to_deny | from_deny | resolution | amount_down | amount_up | no_proposal
     claim_reason    text NOT NULL,
