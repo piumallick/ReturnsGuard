@@ -195,14 +195,10 @@ async def case_review_patterns(case_id: str):
     return await review_memory.patterns_for_case(case)
 
 
-@app.get("/review/accepted", dependencies=[Depends(reviewer_auth)])
-async def accepted_claims(limit: int = 500):
-    """Claims whose latest decision grants a refund (full or partial), newest first. Read-only."""
-    async with db.conn() as c:
-        cur = await c.execute(f"""
+DECIDED_SQL = """
             SELECT c.case_id, c.order_id, c.customer_id, c.claim->>'reason' AS claim_reason, c.tier, c.status,
                    c.composite_confidence, d.resolution, d.refund_amount, d.decided_by, d.rationale, d.lines,
-                   d.created_at AS decided_at, c.resolved_at,
+                   d.denial_reason_code, d.created_at AS decided_at, c.resolved_at,
                    (SELECT jsonb_build_object('subject', o.payload->>'subject', 'body', o.payload->>'body',
                                               'source', o.payload->>'source', 'status', o.status)
                       FROM outbox o WHERE o.decision_id = d.decision_id AND o.effect_type = 'notify_customer'
@@ -210,9 +206,27 @@ async def accepted_claims(limit: int = 500):
               FROM return_case c
               JOIN LATERAL (SELECT * FROM decision d WHERE d.case_id = c.case_id
                              ORDER BY created_at DESC LIMIT 1) d ON true
-             WHERE d.resolution <> 'deny' AND {NOT_EVAL.replace('case_id', 'c.case_id')}
-             ORDER BY d.created_at DESC LIMIT %s""", (max(1, min(limit, 5000)),))
+             WHERE d.resolution {op} 'deny' AND {not_eval}
+             ORDER BY d.created_at DESC LIMIT %s"""
+
+
+async def _decided(op: str, limit: int):
+    async with db.conn() as c:
+        cur = await c.execute(DECIDED_SQL.format(op=op, not_eval=NOT_EVAL.replace("case_id", "c.case_id")),
+                              (max(1, min(limit, 5000)),))
         return await cur.fetchall()
+
+
+@app.get("/review/accepted", dependencies=[Depends(reviewer_auth)])
+async def accepted_claims(limit: int = 500):
+    """Claims whose latest decision grants a refund (full or partial), newest first. Read-only."""
+    return await _decided("<>", limit)
+
+
+@app.get("/review/rejected", dependencies=[Depends(reviewer_auth)])
+async def rejected_claims(limit: int = 500):
+    """Claims whose latest decision denies every item, newest first. Read-only."""
+    return await _decided("=", limit)
 
 
 @app.get("/review/messages", dependencies=[Depends(reviewer_auth)])

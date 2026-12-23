@@ -26,7 +26,7 @@ st.set_page_config(page_title="ReturnGuard review", page_icon="📦", layout="wi
 
 st.markdown("""
 <style>
-.block-container{padding-top:2rem;max-width:1320px}
+.block-container{padding-top:4.2rem;max-width:1400px}
 h1,h2,h3{letter-spacing:-.01em}
 .rg-card{background:#fff;border:1px solid #d6e3dd;border-radius:14px;padding:16px 20px;margin-bottom:14px}
 .rg-head{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
@@ -279,7 +279,7 @@ except httpx.HTTPError as exc:
     st.stop()
 
 PAGES = {"review": f"🧾  Review queue ({len(queue)})", "policy": "📖  Ask the policy",
-         "accepted": "✅  Accepted claims", "messages": "✉️  Customer messages", "ops": "⚙️  Operations"}
+         "accepted": "✅  Accepted claims", "rejected": "🚫  Rejected claims", "messages": "✉️  Customer messages", "ops": "⚙️  Operations"}
 with st.sidebar:
     st.markdown('<div class="rg-brand"><div class="logo">🛡️</div><div class="word">Return<b>Guard</b></div></div>'
                 '<div class="rg-tag">Your AI returns agent. People decide what it can\'t.</div>', unsafe_allow_html=True)
@@ -312,7 +312,8 @@ def go(target: str, **state) -> None:
     st.session_state.update(state)
 
 
-topbar(PAGES[page].split("  ", 1)[1].split(" (")[0])
+if not (page == "review" and st.session_state.get("open_case")):     # an open case uses the compact bar below
+    topbar(PAGES[page].split("  ", 1)[1].split(" (")[0])
 flash = st.session_state.pop("flash", None)
 if flash:
     st.success(flash)
@@ -484,6 +485,64 @@ if page == "accepted":
         show_message(msg)
     st.stop()
 
+# ------------------------------------------------------------------ rejected claims
+if page == "rejected":
+    st.title("Rejected claims")
+    st.caption("Claims where every item was denied, newest first. Read-only: nothing here needs a decision. "
+               "A denial is only ever decided by a person or by a clear rule, never by suspicion.")
+    rows = api("GET", "/review/rejected")
+    if not rows:
+        st.info("No rejected claims yet. They appear here once a claim is denied.")
+        st.stop()
+
+    def who(d: str) -> str:
+        return "AI" if d.startswith("system:") else "Person (" + d.split(":", 1)[-1] + ")"
+
+    def reasons_of(r: dict) -> list[str]:
+        codes = [ln.get("denial_reason_code") for ln in r["lines"] or [] if ln.get("denial_reason_code")]
+        return sorted(set(codes or ([r["denial_reason_code"]] if r.get("denial_reason_code") else [])))
+
+    all_reasons = sorted({c for r in rows for c in reasons_of(r)})
+    f1, f2, f3 = st.columns([2, 3, 3])
+    deciders = f1.multiselect("Decided by", ["AI", "Person"], default=["AI", "Person"])
+    picked = f2.multiselect("Denial reason", all_reasons, format_func=nice, placeholder="All reasons")
+    search = f3.text_input("Search", placeholder="Case, order or customer ID").strip().upper()
+    shown = [r for r in rows if who(r["decided_by"]).split(" ")[0] in deciders
+             and (not picked or set(picked) & set(reasons_of(r)))
+             and (not search or search in f"{r['case_id']} {r['order_id']} {r['customer_id']}".upper())]
+    if not shown:
+        st.info("No rejected claims match these filters.")
+        st.stop()
+    from collections import Counter
+    top = Counter(c for r in shown for c in reasons_of(r)).most_common(1)
+    m = st.columns(3)
+    m[0].metric("Rejected claims", len(shown))
+    m[1].metric("Decided by the AI", f"{sum(r['decided_by'].startswith('system:') for r in shown) / len(shown):.0%}")
+    m[2].metric("Most common reason", nice(top[0][0]) if top else "–")
+
+    table = [{"Case": r["case_id"], "Denial reason": ", ".join(nice(c) for c in reasons_of(r)) or "–",
+              "Claim reason": nice(r["claim_reason"]), "Tier": r["tier"], "Decided by": who(r["decided_by"]),
+              "Decided": str(r["decided_at"])[:16].replace("T", " "), "Order": r["order_id"],
+              "Customer": r["customer_id"]} for r in shown]
+    pick = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row")
+    sel = pick.selection.rows if pick and pick.selection else []
+    if not sel:
+        st.caption("Select a row to see how each item was handled and why.")
+        st.stop()
+    r = shown[sel[0]]
+    st.subheader(f"{r['case_id']} · denied by {who(r['decided_by'])}")
+    for ln in r["lines"] or []:
+        st.markdown(line_card(ln, {}), unsafe_allow_html=True)
+    if r.get("rationale"):
+        st.caption("Overall: " + r["rationale"])
+    msg = r.get("customer_message")
+    st.markdown("#### Message to the customer")
+    if not msg:
+        st.caption("No message was queued for this decision.")
+    else:
+        show_message(msg)
+    st.stop()
+
 # ------------------------------------------------------------------ customer messages
 if page == "messages":
     st.title("Customer messages")
@@ -543,48 +602,61 @@ if page == "messages":
     st.stop()
 
 # ------------------------------------------------------------------ review queue: pick a case
-st.title("Review queue")
-if not queue:
-    st.success("🎉 Nothing waiting for review. New cases appear here when the AI can't settle them alone.")
+ids = [q["case_id"] for q in queue]
+if st.session_state.get("open_case") not in ids:
+    st.session_state["open_case"] = None            # decided or gone: back to the list
+
+if st.session_state["open_case"] is None:
+    # ---- the list: pick a case. Opening one replaces this list with the case, so nothing needs scrolling.
+    st.title("Review queue")
+    if not queue:
+        st.success("🎉 Nothing waiting for review. New cases appear here when the AI can't settle them alone.")
+        st.stop()
+    dues = [due_text(q.get("sla_due")) for q in queue]
+    overdue = sum(cls == "bad" and txt.startswith("overdue") for txt, cls in dues)
+    st.caption(f"**{len(queue)}** case{'s' if len(queue) != 1 else ''} waiting for a decision"
+               + (f" · **{overdue} overdue**" if overdue else "")
+               + " · most urgent first · reviews are due within 24 hours. **Click a row to open the case.**")
+    qtable = [{"Due": d[0], "Case": q["case_id"], "Claim": nice(q.get("claim_reason")).capitalize(),
+               "AI suggests": float(q["proposed_refund"]) if q.get("proposed_refund") is not None else None,
+               "Why it's here": ", ".join(explain((q.get("escalation_reason") or "").split("; "), short=True)),
+               "Tier": q.get("tier")} for q, d in zip(queue, dues)]
+    pick = st.dataframe(qtable, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                        key="queue_table", height=min(38 + 35 * len(qtable), 640),
+                        column_config={"AI suggests": st.column_config.NumberColumn(format="$%.2f",
+                                                                                    help="Total refund the AI suggests"),
+                                       "Tier": st.column_config.NumberColumn(width="small"),
+                                       "Why it's here": st.column_config.TextColumn(width="large")})
+    sel = pick.selection.rows if pick and pick.selection else []
+    if sel and sel[0] < len(queue):
+        st.session_state["open_case"] = ids[sel[0]]
+        st.rerun()
     st.stop()
 
+# ---- one case, on its own screen
 dues = [due_text(q.get("sla_due")) for q in queue]
-overdue = sum(cls == "bad" and txt.startswith("overdue") for txt, cls in dues)
-st.caption(f"**{len(queue)}** case{'s' if len(queue) != 1 else ''} waiting for a decision"
-           + (f" · **{overdue} overdue**" if overdue else "")
-           + " · most urgent first · reviews are due within 24 hours. Click a row to open the case.")
-
-qtable = [{"Due": d[0], "Case": q["case_id"], "Claim": nice(q.get("claim_reason")).capitalize(),
-           "AI suggests": float(q["proposed_refund"]) if q.get("proposed_refund") is not None else None,
-           "Why it's here": ", ".join(explain((q.get("escalation_reason") or "").split("; "), short=True)),
-           "Tier": q.get("tier")} for q, d in zip(queue, dues)]
-pick = st.dataframe(qtable, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                    key="queue_table", height=min(38 + 35 * len(qtable), 285),
-                    column_config={"AI suggests": st.column_config.NumberColumn(format="$%.2f",
-                                                                                help="Total refund the AI suggests"),
-                                   "Tier": st.column_config.NumberColumn(width="small"),
-                                   "Why it's here": st.column_config.TextColumn(width="large")})
-ids = [q["case_id"] for q in queue]
-sel = pick.selection.rows if pick and pick.selection else []
-if sel and sel != st.session_state.get("_last_sel") and sel[0] < len(queue):
-    st.session_state["case_pick"] = ids[sel[0]]          # a click on the table opens that case
-st.session_state["_last_sel"] = sel
-if st.session_state.get("case_pick") not in ids:
-    st.session_state["case_pick"] = ids[0]
+idx = ids.index(st.session_state["open_case"])
 
 
 def step(delta: int) -> None:
-    st.session_state["case_pick"] = ids[(ids.index(st.session_state["case_pick"]) + delta) % len(ids)]
+    st.session_state["open_case"] = ids[(idx + delta) % len(ids)]
 
 
-n1, n2, n3, n4 = st.columns([1, 1, 3, 2], vertical_alignment="bottom")
-n1.button("◀ Previous", on_click=step, args=(-1,), width="stretch", disabled=len(ids) < 2)
-n2.button("Next ▶", on_click=step, args=(1,), width="stretch", disabled=len(ids) < 2)
-n3.selectbox("Open case", ids, key="case_pick", help="Jump to any case in the queue.")
-idx = ids.index(st.session_state["case_pick"])
-n4.caption(f"Case **{idx + 1}** of **{len(ids)}**")
+def back_to_queue() -> None:
+    st.session_state["open_case"] = None
+    st.session_state.pop("queue_table", None)       # clear the row selection so the list doesn't reopen it
+
+
+n1, n2, n3, n4, n5 = st.columns([1.4, 1, 1, 1.6, 1.6], vertical_alignment="center")
+n1.button("← Review queue", on_click=back_to_queue, type="primary", width="stretch",
+          help="Back to the list of cases waiting for a decision.")
+n2.button("◀ Previous", on_click=step, args=(-1,), width="stretch", disabled=len(ids) < 2)
+n3.button("Next ▶", on_click=step, args=(1,), width="stretch", disabled=len(ids) < 2)
+n4.caption(f"Case **{idx + 1}** of **{len(ids)}** waiting")
 qrow = queue[idx]
 case_id = qrow["case_id"]
+n5.button("📖 Ask the policy", key="to-policy", on_click=go, args=("policy",),
+          kwargs={"pol_case": case_id}, width="stretch", help="Opens the policy assistant under this case's version.")
 
 data = api("GET", f"/review/cases/{case_id}")
 case, cf = data["case"], data["case_file"] or {}
@@ -616,7 +688,6 @@ def act(action: str, flash_text: str, **extra) -> None:
 
 
 # ------------------------------------------------------------------ the case: header
-topbar("Review queue", case_id)
 st.markdown(f"""<div class="rg-card"><div class="rg-head">
 <span class="rg-id">{e(case_id)}</span>
 <span><span class="rg-badge t{tier or 3}">Tier {e(str(tier or '–'))}</span><span class="rg-badge {due_cls}">{e(due)}</span>
@@ -644,12 +715,6 @@ def investigation_panel(inv: dict | None) -> None:
                "evidence, as for any case.")
 
 
-j1, j2 = st.columns([4, 1], vertical_alignment="center")
-j1.markdown('<div class="rg-jump"><a href="#sec-why">Why it needs you</a><a href="#sec-suggest">AI suggestion</a>'
-            '<a href="#sec-decision">Your decision</a><a href="#sec-details">Checks &amp; history</a></div>',
-            unsafe_allow_html=True)
-j2.button("📖 Ask the policy", key="to-policy", on_click=go, args=("policy",),
-          kwargs={"pol_case": case_id}, width="stretch", help="Opens the policy assistant under this case's version.")
 left, right = st.columns([3, 2], gap="large")
 with left:
     st.markdown('<div id="sec-why"></div>', unsafe_allow_html=True)
