@@ -3,14 +3,14 @@
 {"q": "Can a final-sale dress be refunded if it came back with a torn seam?", "expect": ["R-03"], "also": ["POL-DENY-CODES"]}
 {"q": "Is it ok to put a damaged item back on the shelf?", "expect": ["R-04"]}
 {"q": "What amount does a partial refund pay?", "expect": ["POL-PARTIAL"]}
-{"q": "The customer said the item was damaged but the warehouse found it like new. What do they get?", "expect": ["POL-UNCONFIRMED"], "also": ["POL-CONDITION", "EV-01"]}
+{"q": "The customer said the item was damaged but the warehouse found it like new. What do they get?", "expect": ["POL-UNCONFIRMED"], "also": ["POL-CONDITION", "EV-01", "POL-UNCONFIRMED-V4"]}
 {"q": "Can the AI deny a claim because it thinks the customer is a fraudster?", "expect": ["R-08"], "also": ["POL-DENY-CODES", "ABUSE-INV"]}
 {"q": "Which denials can happen without a person?", "expect": ["POL-DENY-CODES"], "also": ["R-08"]}
 {"q": "When is a case settled by the rules alone with no AI?", "expect": ["TIER-1"]}
-{"q": "Which cases always need a human reviewer?", "expect": ["TIER-3", "GATE-HARD"], "also": ["R-06"]}
+{"q": "Which cases always need a human reviewer?", "expect": ["TIER-3", "GATE-HARD"], "also": ["R-06", "ALWAYS-HUMAN"]}
 {"q": "What confidence does the AI need before a refund is paid automatically?", "expect": ["GATE-CONFIDENCE"]}
 {"q": "What happens if the risk scoring service is down?", "expect": ["TIER-3", "GATE-HARD", "R-06"]}
-{"q": "The customer says the parcel never came but tracking shows it was delivered. Who decides?", "expect": ["TIER-3"], "also": ["POL-AMBIGUITY"]}
+{"q": "The customer says the parcel never came but tracking shows it was delivered. Who decides?", "expect": ["TIER-3"], "also": ["POL-AMBIGUITY", "RC-FAULT-01", "ALWAYS-HUMAN"]}
 {"q": "What if the returned item never reaches the warehouse?", "expect": ["TIMEOUT-14"], "also": ["FR-07"]}
 {"q": "How long should a reviewer take to decide a case?", "expect": ["SLA-24"]}
 {"q": "Can a reviewer pay a different partial amount than the policy amount?", "expect": ["VAL-POLICY", "REVIEW"], "also": ["POL-PARTIAL"]}
@@ -34,7 +34,7 @@
 {"q": "Can a customer return an opened lipstick?", "expect": ["CAT-BEAUTY"], "also": ["POL-CONDITION"]}
 {"q": "The customer says the item is electronics but the catalogue lists it as home. Which do we use?", "expect": ["CAT-SOURCE"], "also": ["CAT-ELECTRONICS", "CAT-HOME"]}
 {"q": "What happens if a product's category is not in the policy?", "expect": ["CAT-SOURCE"], "also": []}
-{"q": "Do we offer price matching if the item goes on sale after purchase?", "expect": [], "out_of_scope": true}
+{"q": "Do we offer price matching if the item goes on sale after purchase?", "expect": ["PRICE-ADJ"], "also": []}
 {"q": "What is the policy for international shipping returns and customs duties?", "expect": [], "out_of_scope": true}
 {"q": "How many loyalty points does a customer lose when they return something?", "expect": [], "out_of_scope": true}
 {"q": "Can customers exchange an item for a different colour instead of a refund?", "expect": [], "out_of_scope": true}

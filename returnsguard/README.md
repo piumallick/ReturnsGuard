@@ -185,17 +185,17 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
 - **Answer:** the model sees the top 8 sections, plus up to 2 sections the top 3 refer to (R-01 says "refundable balance (POL-BALANCE)", so the definition comes with the rule), and must cite their IDs. Citations to sections it wasn't shown are dropped, and an answer left with no valid citation becomes "The policy document doesn't cover this". If nothing matches at all, no model call is made.
 - **Where:** the **Ask the policy** page of the review UI (its own page in the sidebar; it can answer under a chosen policy version or a case's version), `GET /policy/search` and `POST /policy/ask` (reviewer key; each question is audited), and the MCP tools `search_policy` and `ask_policy`.
 
-**Eval** (`python -m evals.policy_rag [--store pgvector|memory] [--answer]`, 51 questions with an expected section in `evals/policy_questions.jsonl`; live embeddings, December 2026):
+**Eval** (`python -m evals.policy_rag [--store pgvector|memory] [--answer]`, 52 questions with an expected section in `evals/policy_questions.jsonl` (55 with the 3 out-of-scope ones); live embeddings, December 23, 2026):
 
 | Retrieval | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
 |---|---|---|---|---|---|
-| Keyword (BM25) | 0.608 | 0.784 | 0.902 | 0.961 | 0.717 |
-| Semantic | 0.588 | 0.824 | 0.902 | 0.902 | 0.716 |
-| Hybrid (used) | 0.686 | 0.902 | 1.000 | 1.000 | 0.807 |
+| Keyword (BM25) | 0.596 | 0.788 | 0.904 | 0.962 | 0.713 |
+| Semantic | 0.596 | 0.827 | 0.904 | 0.904 | 0.721 |
+| Hybrid (used) | 0.692 | 0.904 | 1.000 | 1.000 | 0.811 |
 
 - pgvector and the in-memory store rank identically (a test checks it). The offline stand-in embedder gives hybrid 0.627 / 0.804 / 0.882 / 0.980 / 0.733.
 - The semantic weight was tuned on these 51 questions (flat between 0.75 and 1.5), and the small word map was written after reading the misses, so treat the figures as optimistic. Embedding the whole document and all 51 questions cost about $0.0003; a rebuild with the stored vectors costs only the questions.
-- Answer quality (`--answer`) was last measured in December 2026 on 40 questions, before policy v4.1: 36 of 36 in-scope answers cited a right section, none a wrong one, and all 4 out-of-scope questions got "not covered". It has not been re-run on the current document.
+- Answer quality (`--answer`, run on the v4.1 document on December 23, 2026; about $0.017 for all questions): 49 of 52 in-scope answers cited a right section, and all 3 out-of-scope questions got "not covered". The misses: the mixed-category window question (the section is retrieved, but the day counts it points to are not, so the model says "not covered"), the confidence-threshold question (cited related sections, not `GATE-CONFIDENCE`) and the risk-service-down question (cited the abuse and always-human sections). Answers vary a little from run to run. Four labels were out of date after v4.1 and were corrected first: price matching is now covered by `PRICE-ADJ`, and the v4.1 sections `POL-UNCONFIRMED-V4`, `ALWAYS-HUMAN` and `RC-FAULT-01` are accepted for three questions. A second prompt that answered partial matches raised in-scope answers to 50 of 51 but let out-of-scope questions through (1 of 3 refused), so it was not kept.
 
 ## Abuse investigator
 
