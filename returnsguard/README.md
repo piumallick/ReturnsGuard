@@ -37,8 +37,16 @@ To use real models, set `LLM_MODE=live` and add `OPENAI_API_KEY` (primary: GPT-6
 
 ## Explore the data
 
-[`docs/policy.md           every rule and check in one place, with stable section IDs
-docs/data-map.html`](docs/data-map.html) is an animated map of the synthetic dataset. Pick any of the 6,000 claims by ID, from the example buttons or at random, and it walks the claim through every table join, shows the real row values, flags the planted problems (prompt injection, duplicate webhooks, missing inspections and more) and plots where the claim lands in the policy tiers. Open it in a browser straight from disk, or go to a claim directly with `data-map.html#RC00065`.
+Documents:
+
+| File | What it is |
+|---|---|
+| [`docs/policy.md`](docs/policy.md) | Every rule and check in one place, with stable section IDs. It is also what the policy assistant searches. |
+| [`docs/case-flow.md`](docs/case-flow.md) | The case graph and the payment relay, as Mermaid diagrams (policy v4.1). |
+| [`docs/data-architecture.md`](docs/data-architecture.md) | Data flow, tables (ER diagram), the policy-RAG data flow, and who may read or write what. |
+| [`docs/data-map.html`](docs/data-map.html) | An animated map of the synthetic dataset. |
+
+The data map: pick any of the 6,000 claims by ID, from the example buttons or at random, and it walks the claim through every table join, shows the real row values, flags the planted problems (prompt injection, duplicate webhooks, missing inspections and more) and plots where the claim lands in the policy tiers. Open it in a browser straight from disk, or go to a claim directly with `data-map.html#RC00065`.
 
 It reads `docs/data-map-data.js`, which must stay beside it. Rebuild that file after regenerating the dataset:
 
@@ -48,14 +56,31 @@ python scripts/build_data_map.py
 
 ## How a case flows
 
-The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%94%20Case%20Flow.png); the full design is in [`docs/ReturnsGuard Agent — Solution Architecture.docx`](docs/ReturnsGuard%20Agent%20%E2%80%94%20Solution%20Architecture.docx).
+The full diagrams, with every branch, are in [`docs/case-flow.md`](docs/case-flow.md); the data side is in [`docs/data-architecture.md`](docs/data-architecture.md). In short:
+
+```mermaid
+flowchart LR
+    A[Claim] --> B[intake + order lock]
+    B --> C[gather evidence<br/>park if the item is not back]
+    C --> D[risk + policy engine]
+    D --> E{tier}
+    E -->|1| F[rules only]
+    E -->|2, 3| G[AI proposes]
+    F --> H[validator]
+    G --> H
+    H --> I{confidence gate}
+    I -->|confident| J[executor]
+    I -->|not sure, or Tier 3| K[person reviews<br/>may ask the customer once]
+    K --> J
+    J --> L[outbox relay:<br/>warehouse, store, refund, message]
+```
 
 | Stage | Node | Kind | What happens |
 |---|---|---|---|
 | Intake | `intake` | Small model + regex | Structured facts; injection screen; the reasoner never sees the raw note |
-| | `acquire_order_lock` | Code | Lease lock per order; if it's taken, the case re-queues after 30 s |
+| | `acquire_order_lock` | Code | Lease lock per order; if it's taken, the case re-queues after 30 s; after 30 minutes of waiting a person decides |
 | | `gather_context` | Code | Order, charge, inspection and history fetched in parallel; stale or missing evidence flagged |
-| | `park` | Interrupt | Waits for the WMS webhook; the scheduler sends a timeout after 14 days |
+| | `park` | Interrupt | Waits for the WMS webhook; the scheduler sends a timeout after 14 days. v4.1: the carrier's acceptance scan stops that clock and starts a 30-day transit limit; past it, or if the parcel is lost, a person decides |
 | Decide | `risk_score` | Service | If the service is down: medium risk, mandatory human review |
 | | `policy_engine` | Code | Window, final sale, restocking fee, max refundable, ambiguity |
 | | `tier_router` | Code | Tier 1 / 2 / 3 per BRD §9.1 |
@@ -63,9 +88,9 @@ The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%
 | | `validator` | Code | R-01 to R-09 plus EV-01; feeds errors back for up to 2 retries |
 | | `confidence_gate` | Code + small model | Composite score with fitted weights; Tier 2 gets 3 independent votes from two differently worded prompts, compared by refund amount, not label; hard rules override the score |
 | | `investigate` | Code + frontier model with tools | Off by default (`ABUSE_INVESTIGATOR=on`). Before an automatic payout, an agent checks the customer's earlier claims and deliveries; it can only send the case to a person (see below) |
-| Act | `prepare_case_file`, `hitl_review` | Frontier model + human | Approve, edit (re-validated) or reject; 24 h SLA. The reviewer can ask the AI about the case ("why 50% and not 70%?"); answers use the same masked case file, are audited and never acted on |
+| Act | `prepare_case_file`, `hitl_review` | Frontier model + human | Approve, edit (re-validated) or reject; 24 h SLA. v4.1: the reviewer may ask the customer one question (7 days to reply, then the case returns to review). The reviewer can ask the AI about the case ("why 50% and not 70%?"); answers use the same masked case file, are audited and never acted on |
 | | `executor` | Small model + validator | Drafts the customer's outcome message and checks it against the decision (CM rules: exact amounts, no promises, no internal terms); falls back to a template after 2 failed drafts. Then decision, outbox rows (message last) and audit event in one transaction |
-| | relay | Code | Re-checks the balance, uses idempotency keys, runs the saga, sends the customer message only after the refund succeeds, releases the lock |
+| | relay | Code | Re-checks the balance, and in v4.1 the kill switch and any open bank dispute, right before paying; uses idempotency keys, runs the saga, sends the customer message only after the refund succeeds, releases the lock |
 
 ## Where each BRD requirement lives
 
@@ -81,6 +106,7 @@ The diagram is [`docs/ReturnGuard — Case Flow.png`](docs/ReturnGuard%20%E2%80%
 | A16 trust boundary | `tools/clients.py`: `WriteClient` refuses to start without `EXTERNAL_WRITE_KEY`, which compose gives only to `relay` |
 | Shadow mode | `SHADOW_MODE=true`: decisions are recorded and every outbox row is cancelled |
 | Reviewer aid: similar past cases | `precedents.py`, `llm/embeddings.py`, `case_profile` table (pgvector) |
+| Reviewer aid: ask the policy (RAG) | `policy_rag.py`, `policy/document.py`, `llm/embeddings.py`, `policy_section` table (pgvector), `GET /policy/search`, `POST /policy/ask`, MCP `search_policy` / `ask_policy`, the review UI page "Ask the policy" |
 | Reviewer aid: ask the AI | `POST /review/cases/{id}/ask`, `llm/prompts/reviewer_qa_v1.md` (max 20 questions per case, cost added to the case) |
 | FR-12 confidence weights | `guardrails/confidence.py`, `guardrails/confidence_weights.json` (fitted by `evals/calibrate.py`) |
 
@@ -150,19 +176,24 @@ python scripts/review_memory.py export --out data/truth/reviewer_labels.jsonl
   - `tests/test_policy_claims_execution.py`: the payment relay (step order, R-09 balance re-check, compensation, retries, exactly once), the kill switch, shadow mode, order locks and the scheduler, against a real Postgres. It builds a throwaway `returnguard_test` database from `db/schema.sql` (or uses `TEST_DATABASE_URL`, whose name must end in `_test`) and drops it afterwards. Without Postgres it skips; CI runs it against a Postgres service and fails if it can't connect.
 
 **The assistant** answers questions about the document, for people only. It is never in the decision path: the agent still decides from the policy YAMLs and the engine.
-- **Retrieval:** one chunk per section. BM25 (plural and singular count as one word) and embedding cosine (`text-embedding-3-small`, 512 dims) are merged by reciprocal rank fusion, and a section named in the question ("what does R-07 say?") goes first. Sections marked `Applies: v2+` or `v3+` are left out for older versions, so a question on a v2 case never sees v3 rules. The index is in memory and rebuilt when the document changes.
+- **Chunking:** one chunk per section: each `##`/`###` heading with an ID (`## RC-FAULT-01: Fault rules`) is one chunk, built in `policy/document.py`. The indexed text is `ID: Title`, the parent group and the body. Sections marked `Applies: v4+` are left out for older versions, so a question on a v3 case never sees v4.1 rules. Cross-references ("see PAY-CB-03") are recorded.
+- **Embedding:** OpenAI `text-embedding-3-small` at 512 dimensions, or offline a deterministic word-hashing stand-in (it measures word overlap, not meaning). Code: `llm/embeddings.py`.
+- **Vector store (pgvector):** vectors live in the `policy_section` table (`vector(512)`, HNSW cosine index). On start, only sections whose text or embedding model changed are re-embedded; removed sections are deleted. The nearest-section query runs in Postgres (`embedding <=> question`), filtered by model and version. `POLICY_VECTOR_STORE=memory` keeps vectors in the process instead, and it is the automatic fallback when Postgres is unreachable. A rebuild with an unchanged document makes no embedding calls.
+- **Retrieval:** BM25 (plural and singular count as one word, plus a small map of everyday words to the policy's own terms) and embedding cosine are merged by weighted reciprocal rank fusion. The embedding side weighs 1.0 with real embeddings and 0.1 with the offline stand-in, which only tie-breaks. A section named in the question ("what does R-07 say?") goes first.
 - **Answer:** the model sees the top 8 sections, plus up to 2 sections the top 3 refer to (R-01 says "refundable balance (POL-BALANCE)", so the definition comes with the rule), and must cite their IDs. Citations to sections it wasn't shown are dropped, and an answer left with no valid citation becomes "The policy document doesn't cover this". If nothing matches at all, no model call is made.
-- **Where:** the "Ask the AI" tab in the review UI (for the case's policy version), `GET /policy/search` and `POST /policy/ask` (reviewer key; each question is audited), and the MCP tools `search_policy` and `ask_policy`.
+- **Where:** the **Ask the policy** page of the review UI (its own page in the sidebar; it can answer under a chosen policy version or a case's version), `GET /policy/search` and `POST /policy/ask` (reviewer key; each question is audited), and the MCP tools `search_policy` and `ask_policy`.
 
-**Eval** (`python -m evals.policy_rag --answer`, 40 questions in `evals/policy_questions.jsonl`, 4 of them out of scope; live, December 2026):
+**Eval** (`python -m evals.policy_rag [--store pgvector|memory] [--answer]`, 51 questions with an expected section in `evals/policy_questions.jsonl`; live embeddings, December 2026):
 
-| Retrieval (36 in-scope) | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
+| Retrieval | hit@1 | hit@3 | hit@5 | hit@8 | MRR |
 |---|---|---|---|---|---|
-| Keyword (BM25) | 0.667 | 0.778 | 0.917 | 0.944 | 0.753 |
-| Semantic | 0.583 | 0.806 | 0.917 | 0.944 | 0.715 |
-| Hybrid (used) | 0.611 | 0.861 | 0.944 | 1.000 | 0.754 |
+| Keyword (BM25) | 0.608 | 0.784 | 0.902 | 0.961 | 0.717 |
+| Semantic | 0.588 | 0.824 | 0.902 | 0.902 | 0.716 |
+| Hybrid (used) | 0.686 | 0.902 | 1.000 | 1.000 | 0.807 |
 
-Answers: 36 of 36 cite a right section, none cite a wrong one, and all 4 out-of-scope questions get "not covered". The 40 questions cost about $0.01. Two misses were fixed by changing the document or the search, not by tuning on the questions: "how long to send back headphones?" needed the category sections (CAT-ELECTRONICS); "can we ever refund more than the customer paid?" had R-01 retrieved, but R-01 didn't say what the refundable balance is, so the model rightly said not covered. R-01 now names POL-BALANCE and says so plainly, and the assistant brings referenced sections along. With 36 questions the hit rates move about 3 points per question, so the retrievers are close; hybrid is used for its hit@8, which is what the answer sees.
+- pgvector and the in-memory store rank identically (a test checks it). The offline stand-in embedder gives hybrid 0.627 / 0.804 / 0.882 / 0.980 / 0.733.
+- The semantic weight was tuned on these 51 questions (flat between 0.75 and 1.5), and the small word map was written after reading the misses, so treat the figures as optimistic. Embedding the whole document and all 51 questions cost about $0.0003; a rebuild with the stored vectors costs only the questions.
+- Answer quality (`--answer`) was last measured in December 2026 on 40 questions, before policy v4.1: 36 of 36 in-scope answers cited a right section, none a wrong one, and all 4 out-of-scope questions got "not covered". It has not been re-run on the current document.
 
 ## Abuse investigator
 
@@ -287,7 +318,7 @@ All the unsafe auto-refunds in the earlier runs were Tier 2 partial refunds wher
 
 ## Not yet verified
 
-The pure core has been run: policy, tiers, validator, confidence, guardrails, effects, the fake router and the offline evals, with 22 tests passing. The LangGraph, Postgres, Redis and FastAPI wiring compiles but has not been run end to end yet; `make demo` and the `stack-eval` CI job are the first real test. Open BRD questions, such as who is notified on an SLA breach and the confidence threshold at launch, are marked in code and the architecture doc.
+The full suite (276 tests, including the Postgres tests for the relay, locks, scheduler and pgvector) passes, and the whole stack has been run end to end offline (`LLM_MODE=fake`) on the sample claims, including the ask-the-customer flow. Not yet checked: the v4.1 prompts (`reasoner_v4`, `resample_v5`, `resample_alt_v4`) with live models, and the review UI's visual layout in a browser. Open BRD questions, such as who is notified on an SLA breach and the confidence threshold at launch, are marked in code and the architecture doc.
 
 ## Layout
 
@@ -299,7 +330,7 @@ src/returnguard/
   mcp_server.py          read-only MCP server (Claude Code: .mcp.json)
   review_memory.py       reviewer-correction memory (record, patterns); never read by the AI
   investigator.py        abuse investigator: tools, trigger, citation check, one-way verdict
-  policy_rag.py          policy assistant: hybrid retrieval over docs/policy.md, grounded answers
+  policy_rag.py          policy assistant: pgvector + BM25 retrieval over docs/policy.md, grounded answers
   policy/                engine.py, tiers.py, loader.py, preview.py, document.py, policy_v1.yaml to policy_v4.1.yaml
   guardrails/            validator, confidence, injection, pii, budget
   llm/                   router (failover, cost), providers (OpenAI, Anthropic, fake), embeddings, prompts/*_v1.md
@@ -307,13 +338,14 @@ src/returnguard/
   tools/                 typed async clients with retry and circuit breaker
   mocks/app.py           store, payments, WMS and risk, backed by the dataset, with fault injection
   mocks/history.py       a customer's earlier claims as of a given time (mock store API and offline eval)
-  review_ui/app.py       Streamlit reviewer and ops UI
+  review_ui/app.py       Streamlit reviewer and ops UI (pages: review queue, Ask the policy, accepted claims, customer messages, operations)
   worker.py, scheduler.py
 db/schema.sql            ERD (A15) + outbox, audit trigger, locks, settings
 evals/                   metrics, offline harness, online harness, confidence calibration, LLM-as-a-judge
 scripts/                 dataset generator, claim builders, webhook replay, data map builder, review memory
 docs/data-map.html       animated data map: trace any claim through the tables
-docs/*Case Flow.png      case flow diagram
-docs/*Architecture.docx  solution architecture
+docs/case-flow.md        case graph and payment relay (Mermaid)
+docs/data-architecture.md  data flow, ER diagram, policy-RAG flow, access rules
+docs/policy.md           the policy document the assistant searches
 data/                    synthetic dataset (truth/ is for evals only; never load it into the agent)
 ```
