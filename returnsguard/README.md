@@ -43,6 +43,7 @@ Documents:
 |---|---|
 | [`docs/policy.md`](docs/policy.md) | Every rule and check in one place, with stable section IDs. It is also what the policy assistant searches. |
 | [`docs/case-flow.md`](docs/case-flow.md) | The case graph and the payment relay, as Mermaid diagrams (policy v4.1). |
+| [`docs/container-diagram.md`](docs/container-diagram.md) | The containers, who uses them, and which parts may write to outside systems (Mermaid). |
 | [`docs/data-architecture.md`](docs/data-architecture.md) | Data flow, tables (ER diagram), the policy-RAG data flow, and who may read or write what. |
 | [`docs/ReturnsGuard Agent — Solution Architecture.docx`](docs/ReturnsGuard%20Agent%20%E2%80%94%20Solution%20Architecture.docx) | The full solution architecture: decisions, agent design, data architecture, integrations, NFRs, deployment. Updated for policy v4.1 and the policy assistant. |
 | [`docs/data-map.html`](docs/data-map.html) | An animated map of the synthetic dataset. |
