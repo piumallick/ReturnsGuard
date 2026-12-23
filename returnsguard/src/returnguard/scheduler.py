@@ -30,15 +30,19 @@ def park_action(rules: dict, *, parked_at: datetime, accepted_at: datetime | Non
 # A case is saved (status 'received') before its job is queued, so a crash between the two leaves it with no job.
 # A case waiting on an order lock is touched every REQUEUE_DELAY_S (30 s), so this age is well past that.
 RECEIVED_STALE_S = 300
+# A graph run is killed after 300 s (worker job_timeout) and arq re-runs a job whose worker died, so a case that stays
+# at 'processing' this long lost its job (for example Redis was wiped). The job id keeps a live job from being doubled,
+# and the graph nodes are written to run again (intake and the order lock are idempotent).
+PROCESSING_STALE_S = 900
 
 
 async def requeue_stuck(redis, case_ids: list[str]) -> int:
-    """Queue the job again for cases that were saved but never picked up. The job id is the one the API uses, so a
+    """Queue the job again for cases that were saved but never picked up, or that stopped part-way. The job id is the one the API uses, so a
     job that still exists is not queued twice (enqueue_job returns None then); only a real re-queue is audited."""
     n = 0
     for case_id in case_ids:
         if await redis.enqueue_job("process_case", case_id, _job_id=f"process-{case_id}") is not None:
-            await db.audit(case_id, "intake_requeued", {"reason": f"no worker picked it up for {RECEIVED_STALE_S}s"})
+            await db.audit(case_id, "intake_requeued", {"reason": "its job was lost: no worker has touched it recently"})
             n += 1
     if n:
         log.warning("re-queued %d claims that had no job", n)
@@ -67,8 +71,9 @@ async def tick(redis) -> None:
                 WHERE c.status = 'awaiting_customer' AND c.info_requested_at IS NOT NULL""")
         asked = await cur.fetchall()
         cur = await c.execute(
-            "SELECT case_id FROM return_case WHERE status = 'received' "
-            "AND updated_at < now() - make_interval(secs => %s)", (RECEIVED_STALE_S,))
+            "SELECT case_id FROM return_case WHERE updated_at < now() - make_interval(secs => "
+            "CASE status WHEN 'received' THEN %s WHEN 'processing' THEN %s END) "
+            "AND status IN ('received', 'processing')", (RECEIVED_STALE_S, PROCESSING_STALE_S))
         stuck = [r["case_id"] for r in await cur.fetchall()]
     await requeue_stuck(redis, stuck)
     expired = 0

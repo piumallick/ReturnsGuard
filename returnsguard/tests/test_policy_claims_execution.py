@@ -418,16 +418,19 @@ class Queue:
         return object()         # arq returns a Job when queued (None when the job id already exists)
 
 
-def test_a_saved_claim_whose_job_was_lost_is_queued_again(pg):
+def test_a_claim_whose_job_was_lost_is_queued_again(pg):
     queue = Queue()      # not a policy rule, so no says(): this is the intake safety net
 
     async def body():
-        for cid, age in (("OLD", scheduler.RECEIVED_STALE_S + 60), ("NEW", 5), ("BUSY", scheduler.RECEIVED_STALE_S + 60)):
+        old, busy = scheduler.RECEIVED_STALE_S + 60, scheduler.PROCESSING_STALE_S + 60
+        # (case, status, seconds since it was last touched)
+        for cid, status, age in (("OLD", "received", old), ("NEW", "received", 5), ("RUNNING", "processing", old),
+                                 ("DEAD", "processing", busy), ("REVIEW", "awaiting_review", busy)):
             await db.create_case(cid, {"order_id": f"O-{cid}", "customer_id": "CU1", "reason": "damaged",
                                        "lines": [{"line_id": "L1", "qty": 1}]})
             async with db.conn() as c:
                 await c.execute("UPDATE return_case SET status = %s, updated_at = now() - make_interval(secs => %s) "
-                                "WHERE case_id = %s", ("processing" if cid == "BUSY" else "received", age, cid))
+                                "WHERE case_id = %s", (status, age, cid))
         await scheduler.tick(queue)
 
         class Dup:                  # the job still exists in Redis: arq refuses a second one
@@ -436,8 +439,10 @@ def test_a_saved_claim_whose_job_was_lost_is_queued_again(pg):
         await scheduler.requeue_stuck(Dup(), ["OLD"])
 
     run(body())
-    assert queue.jobs == [("process_case", "OLD")]          # not NEW (too recent), not BUSY (already running)
-    assert [e["case_id"] for e in events(pg, "intake_requeued")] == ["OLD"]   # the duplicate is not audited
+    # OLD: saved, never picked up. DEAD: stopped part-way. Not NEW or RUNNING (recently touched: a worker may hold
+    # them) and not REVIEW (waiting for a person is normal).
+    assert sorted(queue.jobs) == [("process_case", "DEAD"), ("process_case", "OLD")]
+    assert sorted(e["case_id"] for e in events(pg, "intake_requeued")) == ["DEAD", "OLD"]   # the duplicate is not audited
 
 
 def test_cases_past_the_review_deadline_are_flagged_once(pg):
