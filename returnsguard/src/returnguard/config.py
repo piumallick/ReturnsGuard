@@ -65,6 +65,10 @@ class Settings:
     data_dir: str = field(default_factory=lambda: _env("DATA_DIR", "./data"))
     fault_profile: str = field(default_factory=lambda: _env("FAULT_PROFILE", "none"))
 
+    # Multiplies the policy's retry waits (1, 4, 16 s). Leave at 1 in production; fault-injection runs
+    # (FAULT_PROFILE=flaky|chaos) set it small so they don't spend minutes sleeping.
+    retry_backoff_scale: float = field(default_factory=lambda: float(_env("RETRY_BACKOFF_SCALE", "1")))
+
     lock_lease_days: int = 16                      # park timeout (14 d) + margin
     self_consistency_samples: int = 3
     max_validation_retries: int = 2

@@ -366,3 +366,40 @@ def test_the_mock_store_and_payments_pass_through_the_v4_fields():
         for key in ("allocated_total", "gift_kept_value", "gift_returned"):
             mocks.S.lines[oid][0].pop(key, None)
         mocks.S.payments[oid] = [p for p in mocks.S.payments[oid] if not p["payment_event_id"].startswith("D")]
+
+
+def test_the_retry_waits_scale_for_fault_injection_runs(monkeypatch):
+    from returnguard.config import get_settings
+    from returnguard.tools.clients import retry_plan
+
+    class _S:
+        def __init__(self, n): self.attempt_number = n          # noqa: E704
+    monkeypatch.setenv("RETRY_BACKOFF_SCALE", "0.05")
+    get_settings.cache_clear()
+    try:
+        tries, wait = retry_plan()
+        assert tries == 4 and [wait(_S(n)) for n in (1, 2, 3)] == pytest.approx([0.05, 0.2, 0.8])
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+# ---------------------------------------------------------------- the v4.1 scenario pack (data/v4_scenarios)
+
+def test_the_handbook_scenarios_come_out_as_worked_by_hand():
+    """Discount allocation, kept gifts, disputes, shipping and unconfirmed defects end to end, against answers worked
+    out by hand from the handbook's examples (scripts/make_v4_scenarios.py), not by the policy engine."""
+    import json
+    from pathlib import Path
+
+    from evals.offline import ROOT, Fixtures, load_claims, run_case
+    pack = Path(ROOT / "data" / "v4_scenarios")
+    fx, claims = Fixtures(pack), load_claims(str(pack))
+    labels = [json.loads(x) for x in (pack / "truth" / "golden.jsonl").read_text().splitlines()]
+    assert len(labels) == 8
+    for lab in labels:
+        res = run_case(fx, claims[lab["case_id"]], V4, False)
+        assert res["decision"]["total_refund"] == pytest.approx(lab["expected_total_refund"], abs=0.005), lab["case_id"]
+        assert res["tier"] == lab["expected_tier"], lab["case_id"]
+        assert (res["route"] == "human") == lab["must_escalate"], lab["case_id"]
+        assert not res["validation_errors"], lab["case_id"]

@@ -43,7 +43,8 @@ def retry_plan(attempts: int | None = None) -> tuple[int, object]:
     rules = load_policy()
     if is_v4(rules):
         lim = rules["loop_limits"]["external_call_retries"]
-        return 1 + int(lim["max_retries"]), wait_chain(*[wait_fixed(s) for s in lim["backoff_seconds"]])
+        return 1 + int(lim["max_retries"]), wait_chain(*[wait_fixed(s * get_settings().retry_backoff_scale)
+                                              for s in lim["backoff_seconds"]])
     return attempts or 3, wait_exponential_jitter(initial=0.2, max=2.0)
 
 

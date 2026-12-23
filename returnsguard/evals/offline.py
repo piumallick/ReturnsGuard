@@ -50,12 +50,23 @@ class Fixtures:
         self.lines = defaultdict(list)
         for ln in _rows(data, "order_lines.csv"):
             p = self.products[ln["sku"]]
-            self.lines[ln["order_id"]].append({"line_id": ln["line_id"], "sku": ln["sku"], "category": p["category"],
-                                               "qty": int(ln["qty"]), "line_total": float(ln["line_total"]),
-                                               "final_sale": b(ln["final_sale"])})
+            line = {"line_id": ln["line_id"], "sku": ln["sku"], "category": p["category"],
+                    "qty": int(ln["qty"]), "line_total": float(ln["line_total"]), "final_sale": b(ln["final_sale"])}
+            for key in ("allocated_total", "gift_kept_value"):          # policy v4: optional columns, blank = none
+                if (ln.get(key) or "").strip():
+                    line[key] = float(ln[key])
+            if (ln.get("gift_returned") or "").strip():
+                line["gift_returned"] = b(ln["gift_returned"])
+            self.lines[ln["order_id"]].append(line)
         self.insp = defaultdict(dict)
         for i in _rows(data, "inspections.csv"):
             self.insp[i["case_id"]][i["return_line_id"]] = {**i, "condition": i["condition"] or None}
+        self.disputes: dict[str, dict] = defaultdict(lambda: {"bank_dispute_open": False, "bank_reversed_total": 0.0})
+        for p in sorted(_rows(data, "payments.csv"), key=lambda p: p["at"]):          # policy v4: bank disputes
+            if p["type"] in ("dispute_open", "dispute_closed"):
+                self.disputes[p["order_id"]]["bank_dispute_open"] = p["type"] == "dispute_open"
+            elif p["type"] == "chargeback_reversal":
+                self.disputes[p["order_id"]]["bank_reversed_total"] += float(p["amount"])
         self.risk = {r["case_id"]: float(r["risk_score"]) for r in _rows(data, "risk_scores.csv")}
         self.b = b
         self.data = data
@@ -72,7 +83,9 @@ class Fixtures:
         return {"order_id": oid, "delivered_at": o["delivered_at"] or None,
                 "carrier_proof_of_delivery": self.b(o["carrier_proof_of_delivery"]),
                 "captured_amount": float(o["captured_amount"]), "refunded_to_date": float(o["refunded_to_date"]),
-                "shipping": float(o.get("shipping") or 0.0), "lines": self.lines[oid]}
+                "shipping": float(o.get("shipping") or 0.0),
+                **({"discount_total": float(o["discount_total"])} if (o.get("discount_total") or "").strip() else {}),
+                "lines": self.lines[oid]}
 
 
 async def investigate_offline(fx: Fixtures, claim: dict, policy: dict, insp: dict, decision: Decision,
@@ -107,7 +120,8 @@ def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool, investiga
     if any(cl["reason_code"] != "not_received" and cl["return_line_id"] not in insp for cl in claim_lines):
         return {"route": "park", "decision": None}
     order = fx.order(c.order_id)
-    charge = {"captured_amount": order["captured_amount"], "refunded_total": order["refunded_to_date"]}
+    charge = {"captured_amount": order["captured_amount"], "refunded_total": order["refunded_to_date"],
+              **fx.disputes[c.order_id]}
     eids = {"order": f"{cid}:order", "charge": f"{cid}:charge",
             **{f"inspection:{rl}": f"{cid}:inspection:{rl}" for rl in insp}}
     evidence = {e: {"evidence_id": e, "source": e.split(":")[1]} for e in eids.values()}

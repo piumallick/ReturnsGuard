@@ -1,0 +1,9 @@
+case_id,risk_score,top_reasons,model_version
+RCV401,0.05,normal history,risk-v4.0
+RCV402,0.05,normal history,risk-v4.0
+RCV403,0.05,normal history,risk-v4.0
+RCV404,0.05,normal history,risk-v4.0
+RCV405,0.05,normal history,risk-v4.0
+RCV406,0.05,normal history,risk-v4.0
+RCV407,0.05,normal history,risk-v4.0
+RCV408,0.05,normal history,risk-v4.0
