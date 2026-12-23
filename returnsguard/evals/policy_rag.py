@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -53,27 +54,37 @@ def ver(q: dict) -> str:
 
 
 async def retrieval(qs: list[dict]) -> dict:
-    idx, _ = await policy_rag.get_index()
+    """Keyword, semantic and hybrid retrieval. Where the vectors live (Postgres or memory) follows
+    POLICY_VECTOR_STORE; --store sets it."""
+    idx, build_cost = await policy_rag.get_index()
     embedder = get_embedder()
-    vecs = (await embedder.embed([q["q"] for q in qs])).vectors if embedder and idx.vectors else [None] * len(qs)
+    have_vecs = embedder is not None and (idx.vectors or idx.pg)
+    emb = await embedder.embed([q["q"] for q in qs]) if have_vecs else None
+    vecs = emb.vectors if emb else [None] * len(qs)
     keyword_only = policy_rag.PolicyIndex(idx.doc_hash, idx.sections, None, None)
-    semantic_only = [sorted((i for i, s in enumerate(idx.sections) if s.applies_to(ver(q))),
-                            key=lambda i, v=v: -sum(a * b for a, b in zip(v, idx.vectors[i])))[:8] if v else []
-                     for q, v in zip(qs, vecs)]
+
+    async def near(q, v):        # section IDs by cosine, best first (pgvector or in-memory)
+        if idx.pg:
+            sc = await policy_rag._nearest(v, idx.embed_model, ver(q), n=8)
+            return list(sc)
+        pool = (i for i, s in enumerate(idx.sections) if s.applies_to(ver(q)))
+        return [idx.sections[i].id for i in sorted(pool, key=lambda i: -sum(a * b for a, b in zip(v, idx.vectors[i])))[:8]]
+
+    async def hybrid(q, v):
+        sem = await policy_rag._nearest(v, idx.embed_model, ver(q)) if idx.pg and v else None
+        return [h.section.id for h in idx.search(q["q"], v, version=ver(q), k=8, sem_scores=sem)]
+
+    hyb = [await hybrid(q, v) for q, v in zip(qs, vecs)]
     exp = [q["expect"] for q in qs]
-    out = {"embedder": idx.embed_model or "none", "answer_k": 8,
+    out = {"embedder": idx.embed_model or "none", "vector_store": "pgvector" if idx.pg else "memory", "answer_k": 8,
+           "embed_cost_usd": round(build_cost + (emb.cost_usd if emb else 0.0), 6),
            "keyword": rank_metrics([[h.section.id for h in keyword_only.search(q["q"], None, version=ver(q), k=8)] for q in qs], exp),
-           "hybrid": rank_metrics([[h.section.id for h in idx.search(q["q"], v, version=ver(q), k=8)] for q, v in zip(qs, vecs)], exp)}
-    if idx.vectors:
-        out["semantic"] = rank_metrics([[idx.sections[i].id for i in r] for r in semantic_only], exp)
-    misses = []
-    for q, v in zip(qs, vecs):
-        if not q["expect"]:
-            continue
-        top = [h.section.id for h in idx.search(q["q"], v, version=ver(q), k=8)]
-        if not any(x in q["expect"] for x in top):
-            misses.append({"q": q["q"], "expect": q["expect"], "top8": top})
-    out["hybrid_misses_top8"] = misses
+           "hybrid": rank_metrics(hyb, exp)}
+    if have_vecs:
+        out["semantic"] = rank_metrics([await near(q, v) for q, v in zip(qs, vecs)], exp)
+    out["hybrid_misses_top8"] = [{"q": q["q"], "expect": q["expect"], "top8": top}
+                                 for q, top in zip(qs, hyb) if q["expect"] and not any(x in q["expect"] for x in top)]
+    out["hybrid_top8"] = hyb
     return out
 
 
@@ -111,7 +122,9 @@ async def main_async(a) -> None:
     out = {"retrieval": await retrieval(qs)}
     if a.answer:
         out["answers"] = await answers(qs)
-    print(json.dumps(out, indent=2))
+    from returnguard import db
+    await db.close_pool()
+    print(json.dumps({k: ({x: y for x, y in v.items() if x != 'hybrid_top8'} if k == 'retrieval' else v) for k, v in out.items()}, indent=2))
     if a.out:
         Path(a.out).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
 
@@ -119,8 +132,12 @@ async def main_async(a) -> None:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--answer", action="store_true", help="also answer every question (model calls)")
+    ap.add_argument("--store", choices=["pgvector", "memory"], help="where section vectors live (default: POLICY_VECTOR_STORE)")
     ap.add_argument("--out", help="write the results as JSON")
-    asyncio.run(main_async(ap.parse_args()))
+    a = ap.parse_args()
+    if a.store:
+        os.environ["POLICY_VECTOR_STORE"] = a.store
+    asyncio.run(main_async(a))
 
 
 if __name__ == "__main__":

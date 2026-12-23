@@ -511,3 +511,47 @@ def test_a_reviewer_may_ask_the_customer_once_and_the_customer_has_7_days(pg):
     case = pg("SELECT status, info_question FROM return_case")[0]
     assert case == {"status": "awaiting_customer", "info_question": "Which side is the damage on?"}
     assert queue.jobs == [("resume_case", "C1", {"event": "reply_timeout"})]
+
+
+def test_policy_vectors_live_in_pgvector_and_search_runs_there(pg, monkeypatch):
+    """docs/policy.md sections are embedded once into policy_section; a rebuild re-embeds only changes,
+    and the nearest-section query runs in Postgres."""
+    from returnguard import policy_rag as rag
+    from returnguard.llm.embeddings import FakeEmbedder
+
+    class Counting(FakeEmbedder):
+        calls = 0
+
+        async def embed(self, texts):
+            Counting.calls += len(texts)
+            return await super().embed(texts)
+
+    monkeypatch.setenv("POLICY_VECTOR_STORE", "pgvector")
+    get_settings.cache_clear()
+    monkeypatch.setattr(rag, "get_embedder", lambda: Counting())
+    n = len(rag.document.sections())
+
+    async def go():
+        rag._index = None
+        await rag.get_index()
+        first = Counting.calls
+        rag._index = None
+        await rag.get_index()                      # unchanged document: no section re-embedded
+        again = Counting.calls - first
+        hits, _ = await rag.search("how long to send back headphones?", version="v3", k=5)
+        q = "how long to send back headphones?"
+        mem = rag.PolicyIndex(rag._index.doc_hash, rag._index.sections,
+                              (await Counting().embed([x.search_text for x in rag._index.sections])).vectors,
+                              Counting.model)
+        qv = (await Counting().embed([q])).vectors[0]
+        same = [h.section.id for h in mem.search(q, qv, version="v3", k=8)] == [h.section.id for h in
+                                                                          (await rag.search(q, version="v3", k=8))[0]]
+        return first, again, hits, same
+
+    first, again, hits, same = run(go())
+    assert same, "pgvector and in-memory search must rank alike"
+    rag._index = None
+    assert first == n and again == 0
+    assert pg("SELECT count(*) AS n FROM policy_section")[0]["n"] == n
+    assert hits and any(h.semantic is not None for h in hits)
+    assert all(h.section.min_version <= 3 for h in hits)

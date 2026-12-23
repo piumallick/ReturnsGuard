@@ -24,6 +24,9 @@ class Settings:
     case_cost_cap_usd: float = field(default_factory=lambda: float(_env("CASE_COST_CAP_USD", "0.05")))
     # Similar past cases for reviewers (precedents.py). Live mode needs OPENAI_API_KEY for embeddings.
     embedding_model: str = field(default_factory=lambda: _env("EMBEDDING_MODEL", "text-embedding-3-small"))
+    # Where policy-section vectors live: "pgvector" (Postgres, the default) or "memory" (this process only;
+    # also the automatic fallback when Postgres is unreachable).
+    policy_vector_store: str = field(default_factory=lambda: _env("POLICY_VECTOR_STORE", "pgvector"))
     precedent_min_similarity: float = field(
         default_factory=lambda: float(_env("PRECEDENT_MIN_SIMILARITY", "0.35")))
 

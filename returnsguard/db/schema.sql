@@ -214,6 +214,19 @@ CREATE TABLE IF NOT EXISTS case_profile (
 CREATE INDEX IF NOT EXISTS case_profile_embedding_idx ON case_profile USING hnsw (embedding vector_cosine_ops);
 CREATE INDEX IF NOT EXISTS case_profile_pending_idx ON case_profile (updated_at) WHERE embedding IS NULL;
 
+-- Policy assistant (policy_rag.py): one row per section of docs/policy.md, with its embedding.
+-- Rebuilt from the document: a row is re-embedded only when its text or the embedding model changes.
+CREATE TABLE IF NOT EXISTS policy_section (
+    section_id   text PRIMARY KEY,
+    title        text NOT NULL,
+    min_version  numeric NOT NULL,          -- "Applies: v4+" -> 4; search hides sections newer than the case
+    text_hash    text NOT NULL,             -- hash of the embedded text
+    embedding    vector(512) NOT NULL,
+    embed_model  text NOT NULL,             -- search compares only vectors from the same model
+    updated_at   timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS policy_section_embedding_idx ON policy_section USING hnsw (embedding vector_cosine_ops);
+
 -- Least-privilege roles (used in production; the local demo connects as owner).
 DO $$
 BEGIN
@@ -223,6 +236,7 @@ BEGIN
 END $$;
 GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA public TO rg_app;
 REVOKE UPDATE, DELETE ON audit_log FROM rg_app;
+GRANT DELETE ON policy_section TO rg_app;   -- sections removed from the document
 GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO rg_app;
 
 -- Reporting view for the ops dashboard and evals.
