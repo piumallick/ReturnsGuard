@@ -320,7 +320,7 @@ All the unsafe auto-refunds in the earlier runs were Tier 2 partial refunds wher
 
 ## Not yet verified
 
-The full suite (276 tests, including the Postgres tests for the relay, locks, scheduler and pgvector) passes, and the whole stack has been run end to end offline (`LLM_MODE=fake`) on the sample claims, including the ask-the-customer flow. Not yet checked: the v4.1 prompts (`reasoner_v4`, `resample_v5`, `resample_alt_v4`) with live models, and the review UI's visual layout in a browser. Open BRD questions, such as who is notified on an SLA breach and the confidence threshold at launch, are marked in code and the architecture doc.
+The full suite (277 tests, including the Postgres tests for the relay, locks, scheduler and pgvector) passes, and the whole stack has been run end to end offline (`LLM_MODE=fake`) on the sample claims, including the ask-the-customer flow. Not yet checked: the v4.1 prompts (`reasoner_v4`, `resample_v5`, `resample_alt_v4`) with live models, and the review UI's visual layout in a browser. Open BRD questions, such as who is notified on an SLA breach and the confidence threshold at launch, are marked in code and the architecture doc.
 
 ## Layout
 

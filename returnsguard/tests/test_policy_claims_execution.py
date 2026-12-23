@@ -415,6 +415,29 @@ class Queue:
 
     async def enqueue_job(self, name, *args, **kw):
         self.jobs.append((name, *args))
+        return object()         # arq returns a Job when queued (None when the job id already exists)
+
+
+def test_a_saved_claim_whose_job_was_lost_is_queued_again(pg):
+    queue = Queue()      # not a policy rule, so no says(): this is the intake safety net
+
+    async def body():
+        for cid, age in (("OLD", scheduler.RECEIVED_STALE_S + 60), ("NEW", 5), ("BUSY", scheduler.RECEIVED_STALE_S + 60)):
+            await db.create_case(cid, {"order_id": f"O-{cid}", "customer_id": "CU1", "reason": "damaged",
+                                       "lines": [{"line_id": "L1", "qty": 1}]})
+            async with db.conn() as c:
+                await c.execute("UPDATE return_case SET status = %s, updated_at = now() - make_interval(secs => %s) "
+                                "WHERE case_id = %s", ("processing" if cid == "BUSY" else "received", age, cid))
+        await scheduler.tick(queue)
+
+        class Dup:                  # the job still exists in Redis: arq refuses a second one
+            async def enqueue_job(self, *a, **kw):
+                return None
+        await scheduler.requeue_stuck(Dup(), ["OLD"])
+
+    run(body())
+    assert queue.jobs == [("process_case", "OLD")]          # not NEW (too recent), not BUSY (already running)
+    assert [e["case_id"] for e in events(pg, "intake_requeued")] == ["OLD"]   # the duplicate is not audited
 
 
 def test_cases_past_the_review_deadline_are_flagged_once(pg):
