@@ -100,7 +100,7 @@ def test_partial_amount_is_capped_by_what_is_left_on_the_order(order, charge):
 
 def test_a_case_finishes_on_the_policy_version_it_started_with():
     from returnguard.policy.loader import case_policy, case_version, load_policy, policy_versions
-    assert policy_versions() == ["v1", "v2", "v3"]
+    assert policy_versions() == ["v1", "v2", "v3", "v4.1"]
     # not started yet: the active version (POLICY_VERSION, default v2)
     assert case_version({"case_id": "RC1"}) is None
     assert case_policy({"case_id": "RC1"})["policy_version"] == load_policy()["policy_version"]
@@ -159,7 +159,7 @@ def test_policy_v3_needs_a_partial_rate():
     bad = {k: v for k, v in load_policy("v3").items() if k != "partial_refund_rate"}
     with pytest.raises(ValueError, match="needs partial_refund_rate"):
         _check(bad)
-    with pytest.raises(ValueError, match="must be 'partial_refund'"):
+    with pytest.raises(ValueError, match="unconfirmed_damage must be one of"):
         _check({**load_policy("v3"), "unconfirmed_damage": "deny"})
 
 

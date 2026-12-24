@@ -9,7 +9,14 @@ start without EXTERNAL_WRITE_KEY, which compose sets only on the relay container
 from __future__ import annotations
 
 import httpx
-from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential_jitter
+from tenacity import (
+    AsyncRetrying,
+    retry_if_exception,
+    stop_after_attempt,
+    wait_chain,
+    wait_exponential_jitter,
+    wait_fixed,
+)
 
 from returnguard.config import Settings, get_settings
 from returnguard.tools.breaker import CircuitBreaker, CircuitOpen
@@ -29,18 +36,30 @@ def _retryable(exc: BaseException) -> bool:
     return isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code in (429, 500, 502, 503, 504)
 
 
+def retry_plan(attempts: int | None = None) -> tuple[int, object]:
+    """(attempts, wait) for one external call. Policy v4 (LOOP-LIMITS): up to 3 retries after 1, 4 and 16 seconds, then
+    the evidence counts as missing and a person decides. Earlier policies keep the shorter jittered backoff."""
+    from returnguard.policy.loader import is_v4, load_policy
+    rules = load_policy()
+    if is_v4(rules):
+        lim = rules["loop_limits"]["external_call_retries"]
+        return 1 + int(lim["max_retries"]), wait_chain(*[wait_fixed(s * get_settings().retry_backoff_scale)
+                                              for s in lim["backoff_seconds"]])
+    return attempts or 3, wait_exponential_jitter(initial=0.2, max=2.0)
+
+
 class _Base:
     def __init__(self, key: str, settings: Settings | None = None, timeout: float = 4.0):
         self.s = settings or get_settings()
         self.http = httpx.AsyncClient(base_url=self.s.mocks_base_url, timeout=timeout,
                                       headers={"Authorization": f"Bearer {key}"})
 
-    async def _call(self, dep: str, method: str, url: str, *, attempts: int = 3, **kw) -> dict | None:
+    async def _call(self, dep: str, method: str, url: str, *, attempts: int | None = None, **kw) -> dict | None:
         br = breaker(dep)
         br.before_call()
+        tries, wait = retry_plan(attempts)
         try:
-            async for attempt in AsyncRetrying(stop=stop_after_attempt(attempts),
-                                               wait=wait_exponential_jitter(initial=0.2, max=2.0),
+            async for attempt in AsyncRetrying(stop=stop_after_attempt(tries), wait=wait,
                                                retry=retry_if_exception(_retryable), reraise=True):
                 with attempt:
                     r = await self.http.request(method, url, **kw)
@@ -114,6 +133,10 @@ class WriteClient(_Base):
         dep, path = routes[effect_type]
         return await self._call(dep, "POST", path, json=payload, headers={"Idempotency-Key": idempotency_key})
 
+    async def charge(self, order_id: str) -> dict:
+        return await self._call("payments", "GET", f"/payments/charges/{order_id}")
+
     async def refundable_balance(self, order_id: str) -> float:
-        charge = await self._call("payments", "GET", f"/payments/charges/{order_id}")
-        return round(float(charge["captured_amount"]) - float(charge["refunded_total"]), 2)
+        charge = await self.charge(order_id)
+        return round(float(charge["captured_amount"]) - float(charge["refunded_total"])
+                     - float(charge.get("bank_reversed_total", 0.0)), 2)

@@ -90,7 +90,7 @@ def test_bad_case_ids_never_reach_the_api():
 def test_policy_rules_and_eval_results_read_local_files():
     server = ms.build_server(_api([]))
     rules = _payload(_call(server, "policy_rules", {"version": "v1"}))
-    assert rules["versions"] == ["v1", "v2", "v3"] and "partial_refund_rate" not in rules["rules"]
+    assert rules["versions"] == ["v1", "v2", "v3", "v4.1"] and "partial_refund_rate" not in rules["rules"]
     runs = _payload(_call(server, "eval_results", {}))["runs"]
     assert "pol6" in runs
     pol6 = _payload(_call(server, "eval_results", {"run": "pol6"}))

@@ -1,0 +1,9 @@
+return_line_id,case_id,line_id,qty,reason_code
+RCV401-R1,RCV401,O-RCV401-L2,1,remorse
+RCV402-R1,RCV402,O-RCV402-L1,1,fit_issue
+RCV403-R1,RCV403,O-RCV403-L1,1,remorse
+RCV404-R1,RCV404,O-RCV404-L1,1,carrier_damage
+RCV405-R1,RCV405,O-RCV405-L1,1,defect_doa
+RCV406-R1,RCV406,O-RCV406-L1,1,remorse
+RCV407-R1,RCV407,O-RCV407-L1,1,remorse
+RCV408-R1,RCV408,O-RCV408-L1,1,wrong_item

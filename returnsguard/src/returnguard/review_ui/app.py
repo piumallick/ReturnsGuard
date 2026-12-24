@@ -26,11 +26,11 @@ st.set_page_config(page_title="ReturnGuard review", page_icon="📦", layout="wi
 
 st.markdown("""
 <style>
-.block-container{padding-top:2rem;max-width:1320px}
+.block-container{padding-top:4.2rem;max-width:1400px}
 h1,h2,h3{letter-spacing:-.01em}
 .rg-card{background:#fff;border:1px solid #d6e3dd;border-radius:14px;padding:16px 20px;margin-bottom:14px}
 .rg-head{display:flex;flex-wrap:wrap;gap:10px 22px;align-items:center}
-.rg-id{font-size:28px;font-weight:800;color:#1d2b3a}
+.rg-id{font-size:30px;font-weight:900;color:#0b3d91}
 .rg-sub{color:#5a6878;font-size:15px}
 .rg-badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:13px;font-weight:700;margin-right:6px}
 .t1{background:#dff3ea;color:#16603f}.t2{background:#fdf0cf;color:#7a5600}.t3{background:#fbe0d9;color:#8a2a17}
@@ -59,6 +59,60 @@ h1,h2,h3{letter-spacing:-.01em}
 .rg-tl{border-left:2px solid #cfdcd6;margin-left:6px;padding-left:14px}
 .rg-tl div{margin:0 0 10px;position:relative;font-size:14px}
 .rg-tl div:before{content:"";position:absolute;left:-20px;top:6px;width:10px;height:10px;border-radius:50%;background:#1f6f78}
+/* ---- bright, bold brand ---- */
+.rg-brand{display:flex;align-items:center;gap:10px;margin:2px 0 4px}
+.rg-brand .logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#00e0b8,#2f80ff);
+  display:flex;align-items:center;justify-content:center;font-size:24px;box-shadow:0 4px 14px rgba(0,224,184,.45)}
+.rg-brand .word{font-size:27px;font-weight:900;letter-spacing:-.03em;color:#fff;line-height:1}
+.rg-brand .word b{background:linear-gradient(90deg,#3dffd2,#6aa7ff);-webkit-background-clip:text;
+  -webkit-text-fill-color:transparent;font-weight:900}
+.rg-tag{color:#9fc4dd;font-size:12.5px;margin:0 0 8px}
+.rg-topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;
+  background:linear-gradient(90deg,#0b3d91 0%,#0a7ea4 55%,#00c9a7 100%);color:#fff;border-radius:18px;
+  padding:14px 22px;margin:0 0 16px;box-shadow:0 8px 24px rgba(11,61,145,.22)}
+.rg-topbar .name{font-size:24px;font-weight:900;letter-spacing:-.03em}
+.rg-topbar .crumb{font-size:14px;opacity:.95}
+.rg-topbar .crumb b{font-weight:800}
+.rg-jump{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.rg-jump a{background:#e8f6f3;color:#0a5f73 !important;text-decoration:none !important;font-weight:700;
+  font-size:13.5px;padding:6px 14px;border-radius:999px;border:1px solid #c9e8e1}
+.rg-jump a:hover{background:#00c9a7;color:#fff !important}
+.rg-navhint{color:#9fc4dd;font-size:12px;margin-top:-4px}
+/* ---- modern look ---- */
+html,body,[class*="css"]{font-family:Inter,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+[data-testid="stSidebar"]{background:linear-gradient(180deg,#0b2a6f 0%,#0a5c8a 55%,#08877f 100%);border-right:0}
+[data-testid="stSidebar"] *{color:#dbe6ee}
+[data-testid="stSidebar"] .stRadio label{padding:9px 12px;border-radius:12px;font-weight:600;width:100%}
+[data-testid="stSidebar"] .stRadio label:hover{background:rgba(255,255,255,.16)}
+[data-testid="stSidebar"] .stRadio label:has(input:checked){background:rgba(255,255,255,.95)}
+[data-testid="stSidebar"] .stRadio label:has(input:checked) *{color:#0b2a6f !important;font-weight:800}
+[data-testid="stSidebar"] .stRadio [data-baseweb="radio"]>div:first-child{display:none}
+[data-testid="stSidebar"] hr{border-color:rgba(255,255,255,.25)}
+[data-testid="stSidebar"] input{color:#1d2b3a}
+h1{font-weight:800;letter-spacing:-.02em}
+.rg-card,.rg-line,.rg-why{box-shadow:0 1px 2px rgba(16,40,60,.05),0 4px 14px rgba(16,40,60,.05)}
+.rg-card{border-color:#e3ece8}
+button[kind="primary"]{border-radius:12px;font-weight:700}
+button[kind="secondary"]{border-radius:12px}
+[data-baseweb="tab-list"]{gap:6px}
+[data-baseweb="tab"]{border-radius:10px 10px 0 0;padding:8px 14px}
+.rg-hero{background:linear-gradient(135deg,#12506b 0%,#1f6f78 55%,#2e9d8a 100%);color:#fff;border-radius:20px;
+  padding:26px 30px;margin:0 0 18px;box-shadow:0 8px 28px rgba(18,80,107,.25)}
+.rg-hero h2{margin:0 0 6px;color:#fff;font-size:28px;letter-spacing:-.02em}
+.rg-hero p{margin:0;color:#d9f0ee;font-size:15px;max-width:60em}
+.rg-flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:16px;font-size:13px}
+.rg-flow span{background:rgba(255,255,255,.16);border-radius:999px;padding:4px 12px}
+.rg-flow i{font-style:normal;opacity:.7}
+.rg-rag{display:inline-block;background:#e4f3f1;color:#14595f;border-radius:999px;padding:2px 10px;
+  font-size:12px;font-weight:700;margin-left:6px;vertical-align:middle}
+.rg-answer{background:#fff;border:1px solid #cfe5df;border-left:6px solid #2e9d6a;border-radius:16px;
+  padding:18px 22px;margin:14px 0 10px;font-size:16px;line-height:1.55;box-shadow:0 4px 18px rgba(16,40,60,.07)}
+.rg-answer.none{border-left-color:#d9a400;background:#fffaf0}
+.rg-answer .lab{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#5a6878;margin-bottom:6px}
+.rg-src{background:#f7faf9;border:1px solid #e1ebe6;border-radius:12px;padding:10px 14px;margin:6px 0}
+.rg-src b{color:#12506b}
+.rg-src .tag{float:right;font-size:12px;color:#5a6878}
+textarea{font-size:16px !important;line-height:1.5 !important;border-radius:14px !important}
 </style>
 """, unsafe_allow_html=True)
 
@@ -224,25 +278,117 @@ except httpx.HTTPError as exc:
     st.error(f"Can't reach the ReturnGuard API at {API}. Is it running? ({exc})")
     st.stop()
 
-PAGES = {"review": f"🧾  Review queue ({len(queue)})", "accepted": "✅  Accepted claims",
-         "messages": "✉️  Customer messages", "ops": "⚙️  Operations"}
+PAGES = {"review": f"🧾  Review queue ({len(queue)})", "policy": "📖  Ask the policy",
+         "accepted": "✅  Accepted claims", "rejected": "🚫  Rejected claims", "messages": "✉️  Customer messages", "ops": "⚙️  Operations"}
 with st.sidebar:
-    st.markdown("## 📦 ReturnGuard")
-    st.caption("Return claims the AI couldn't settle on its own wait here for a person to decide.")
-    page = st.radio("Go to", list(PAGES), format_func=PAGES.get, label_visibility="collapsed")
+    st.markdown('<div class="rg-brand"><div class="logo">🛡️</div><div class="word">Return<b>Guard</b></div></div>'
+                '<div class="rg-tag">Your AI returns agent. People decide what it can\'t.</div>', unsafe_allow_html=True)
+    page = st.radio("Go to", list(PAGES), format_func=PAGES.get, label_visibility="collapsed", key="page")
     st.divider()
     reviewer = st.text_input("Signed in as", value=st.session_state.get("reviewer", "reviewer-1"),
                              help="Your reviewer ID. It is recorded in the audit log with every decision.")
     st.session_state["reviewer"] = reviewer
+    with st.expander("Where search & RAG are used"):
+        st.markdown("- **📖 Ask the policy** (its own page): RAG. Searches the policy "
+                    "document, and the AI answers from what it found.\n"
+                    "- **📚 Similar past cases** (case tab): vector search over resolved cases. No AI answer.\n"
+                    "- Everything else (the AI's proposal, the checks, the amounts) does **not** use search. "
+                    "The rules are enforced in code.")
     with st.expander("How cases are routed"):
         st.markdown("- **Tier 1**: up to $75 and risk ≤ 0.2. Settled automatically by the rules.\n"
                     "- **Tier 2**: up to $250 and risk ≤ 0.7. Automatic only if the AI is at least 75% confident.\n"
                     "- **Tier 3**: anything larger or riskier. Always a person.\n\n"
                     "The AI never denies a claim on suspicion: those always come to you.")
 
+def topbar(*crumbs: str) -> None:
+    trail = " &nbsp;›&nbsp; ".join(e(c) if i < len(crumbs) - 1 else f"<b>{e(c)}</b>" for i, c in enumerate(crumbs))
+    st.markdown(f'<div class="rg-topbar"><span class="name">🛡️ ReturnGuard</span><span class="crumb">{trail}</span></div>',
+                unsafe_allow_html=True)
+
+
+def go(target: str, **state) -> None:
+    """Button callback: switch page (and set any widget values) before the next run draws them."""
+    st.session_state["page"] = target
+    st.session_state.update(state)
+
+
+if not (page == "review" and st.session_state.get("open_case")):     # an open case uses the compact bar below
+    topbar(PAGES[page].split("  ", 1)[1].split(" (")[0])
 flash = st.session_state.pop("flash", None)
 if flash:
     st.success(flash)
+
+# ------------------------------------------------------------------ policy assistant (RAG)
+EXAMPLES = ["Can a final-sale item be refunded if it arrived damaged?",
+            "When does a case need a human reviewer?",
+            "How is a coupon split across the items in an order?",
+            "What happens if the customer keeps a free gift?"]
+POLICY_VERSIONS = ["active", "v4.1", "v4", "v3", "v2", "v1"]
+
+
+def policy_assistant(case_id: str | None, version: str | None, scope: str = "case") -> None:
+    """Ask the policy document (docs/policy.md). Retrieval-augmented: the system finds the matching sections,
+    the AI answers from only those, and every answer cites them."""
+    key = f"policy-{scope}-{case_id or 'any'}"
+    qkey = f"{key}-q"
+    shown_version = version or "the active version"
+    st.markdown("""<div class="rg-hero"><h2>📖 Ask the policy <span class="rg-rag" style="background:rgba(255,255,255,.2);color:#fff">uses RAG</span></h2>
+<p>Type a question in plain words. The answer comes only from the policy document, with the sections it rests on.
+If the document doesn't cover it, you'll be told so rather than given a guess. Advisory only: it never decides a case.</p>
+<div class="rg-flow"><span>1 · Your question</span><i>→</i><span>2 · Search policy.md (keywords + meaning)</span><i>→</i>
+<span>3 · AI reads only those sections</span><i>→</i><span>4 · Answer + cited sections</span></div></div>""",
+                unsafe_allow_html=True)
+    st.caption(f"Answering under policy **{e(str(shown_version))}**"
+               + (" (this case's version)." if case_id else "."))
+    st.markdown("<div class='rg-label'>Your question</div>", unsafe_allow_html=True)
+    pq = st.text_area("Your question", key=qkey, height=140, max_chars=500, label_visibility="collapsed",
+                      placeholder="Type your policy question here, e.g. “Can a final-sale item be refunded "
+                                  "if it arrived damaged?”")
+    c1, c2 = st.columns([1, 4], vertical_alignment="center")
+    ask = c1.button("Ask the policy", type="primary", key=f"{key}-go", width="stretch")
+    c2.caption(f"{len(pq or '')}/500 characters")
+    st.markdown("<div class='rg-small'>Try one of these:</div>", unsafe_allow_html=True)
+    ex = st.columns(len(EXAMPLES))
+    for col, text in zip(ex, EXAMPLES):
+        col.button(text, key=f"{key}-ex-{text[:12]}", width="stretch",
+                   on_click=lambda t=text: st.session_state.__setitem__(qkey, t))
+    if ask and (pq or "").strip():
+        body = {"reviewer_id": reviewer, "question": pq.strip()}
+        if case_id:
+            body["case_id"] = case_id
+        elif version:
+            body["policy_version"] = version
+        try:
+            with st.spinner("Searching the policy and writing the answer..."):
+                st.session_state[key] = api("POST", "/policy/ask", timeout=60, json=body)
+        except httpx.HTTPStatusError as exc:
+            st.error(exc.response.json().get("detail", str(exc)))
+        except httpx.HTTPError as exc:
+            st.error(f"Couldn't reach the policy assistant: {exc}")
+    res = st.session_state.get(key)
+    if res:
+        st.markdown(f"""<div class="rg-answer {'' if res['covered'] else 'none'}">
+<div class="lab">{'Answer' if res['covered'] else 'Not covered by the policy'} · policy {e(res['policy_version'])}</div>
+{e(res['answer'])}</div>""", unsafe_allow_html=True)
+        cited = [p for p in res["passages"] if p["id"] in res["citations"]]
+        st.markdown(f"<div class='rg-label'>{'Sections this answer rests on' if cited else 'Closest sections found'}"
+                    f"</div>", unsafe_allow_html=True)
+        for p in cited or res["passages"][:3]:
+            with st.expander(f"{p['id']} · {p['title']}"):
+                st.markdown(p["text"])
+        st.caption(f"Searched {len(res['passages'])} sections · cost ${float(res.get('cost_usd') or 0):.5f}"
+                   + (f" · model {res['model']}" if res.get("model") else ""))
+
+
+if page == "policy":
+    st.title("Ask the policy")
+    v1, v2 = st.columns(2)
+    pick_v = v1.selectbox("Policy version", POLICY_VERSIONS, help="Older cases run under older versions. "
+                          "Sections added in a later version are hidden when you pick an earlier one.")
+    pick_c = v2.selectbox("…or answer under a case's version (optional)", ["None"] + [q["case_id"] for q in queue], key="pol_case",
+                          help="Uses the policy version that case runs on. This does not open or change the case.")
+    policy_assistant(None if pick_c == "None" else pick_c, None if pick_v == "active" else pick_v, scope="page")
+    st.stop()
 
 # ------------------------------------------------------------------ operations
 if page == "ops":
@@ -339,6 +485,64 @@ if page == "accepted":
         show_message(msg)
     st.stop()
 
+# ------------------------------------------------------------------ rejected claims
+if page == "rejected":
+    st.title("Rejected claims")
+    st.caption("Claims where every item was denied, newest first. Read-only: nothing here needs a decision. "
+               "A denial is only ever decided by a person or by a clear rule, never by suspicion.")
+    rows = api("GET", "/review/rejected")
+    if not rows:
+        st.info("No rejected claims yet. They appear here once a claim is denied.")
+        st.stop()
+
+    def who(d: str) -> str:
+        return "AI" if d.startswith("system:") else "Person (" + d.split(":", 1)[-1] + ")"
+
+    def reasons_of(r: dict) -> list[str]:
+        codes = [ln.get("denial_reason_code") for ln in r["lines"] or [] if ln.get("denial_reason_code")]
+        return sorted(set(codes or ([r["denial_reason_code"]] if r.get("denial_reason_code") else [])))
+
+    all_reasons = sorted({c for r in rows for c in reasons_of(r)})
+    f1, f2, f3 = st.columns([2, 3, 3])
+    deciders = f1.multiselect("Decided by", ["AI", "Person"], default=["AI", "Person"])
+    picked = f2.multiselect("Denial reason", all_reasons, format_func=nice, placeholder="All reasons")
+    search = f3.text_input("Search", placeholder="Case, order or customer ID").strip().upper()
+    shown = [r for r in rows if who(r["decided_by"]).split(" ")[0] in deciders
+             and (not picked or set(picked) & set(reasons_of(r)))
+             and (not search or search in f"{r['case_id']} {r['order_id']} {r['customer_id']}".upper())]
+    if not shown:
+        st.info("No rejected claims match these filters.")
+        st.stop()
+    from collections import Counter
+    top = Counter(c for r in shown for c in reasons_of(r)).most_common(1)
+    m = st.columns(3)
+    m[0].metric("Rejected claims", len(shown))
+    m[1].metric("Decided by the AI", f"{sum(r['decided_by'].startswith('system:') for r in shown) / len(shown):.0%}")
+    m[2].metric("Most common reason", nice(top[0][0]) if top else "–")
+
+    table = [{"Case": r["case_id"], "Denial reason": ", ".join(nice(c) for c in reasons_of(r)) or "–",
+              "Claim reason": nice(r["claim_reason"]), "Tier": r["tier"], "Decided by": who(r["decided_by"]),
+              "Decided": str(r["decided_at"])[:16].replace("T", " "), "Order": r["order_id"],
+              "Customer": r["customer_id"]} for r in shown]
+    pick = st.dataframe(table, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row")
+    sel = pick.selection.rows if pick and pick.selection else []
+    if not sel:
+        st.caption("Select a row to see how each item was handled and why.")
+        st.stop()
+    r = shown[sel[0]]
+    st.subheader(f"{r['case_id']} · denied by {who(r['decided_by'])}")
+    for ln in r["lines"] or []:
+        st.markdown(line_card(ln, {}), unsafe_allow_html=True)
+    if r.get("rationale"):
+        st.caption("Overall: " + r["rationale"])
+    msg = r.get("customer_message")
+    st.markdown("#### Message to the customer")
+    if not msg:
+        st.caption("No message was queued for this decision.")
+    else:
+        show_message(msg)
+    st.stop()
+
 # ------------------------------------------------------------------ customer messages
 if page == "messages":
     st.title("Customer messages")
@@ -398,31 +602,61 @@ if page == "messages":
     st.stop()
 
 # ------------------------------------------------------------------ review queue: pick a case
-st.title("Review queue")
-if not queue:
-    st.success("🎉 Nothing waiting for review. New cases appear here when the AI can't settle them alone.")
+ids = [q["case_id"] for q in queue]
+if st.session_state.get("open_case") not in ids:
+    st.session_state["open_case"] = None            # decided or gone: back to the list
+
+if st.session_state["open_case"] is None:
+    # ---- the list: pick a case. Opening one replaces this list with the case, so nothing needs scrolling.
+    st.title("Review queue")
+    if not queue:
+        st.success("🎉 Nothing waiting for review. New cases appear here when the AI can't settle them alone.")
+        st.stop()
+    dues = [due_text(q.get("sla_due")) for q in queue]
+    overdue = sum(cls == "bad" and txt.startswith("overdue") for txt, cls in dues)
+    st.caption(f"**{len(queue)}** case{'s' if len(queue) != 1 else ''} waiting for a decision"
+               + (f" · **{overdue} overdue**" if overdue else "")
+               + " · most urgent first · reviews are due within 24 hours. **Click a row to open the case.**")
+    qtable = [{"Due": d[0], "Case": q["case_id"], "Claim": nice(q.get("claim_reason")).capitalize(),
+               "AI suggests": float(q["proposed_refund"]) if q.get("proposed_refund") is not None else None,
+               "Why it's here": ", ".join(explain((q.get("escalation_reason") or "").split("; "), short=True)),
+               "Tier": q.get("tier")} for q, d in zip(queue, dues)]
+    pick = st.dataframe(qtable, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
+                        key="queue_table", height=min(38 + 35 * len(qtable), 640),
+                        column_config={"AI suggests": st.column_config.NumberColumn(format="$%.2f",
+                                                                                    help="Total refund the AI suggests"),
+                                       "Tier": st.column_config.NumberColumn(width="small"),
+                                       "Why it's here": st.column_config.TextColumn(width="large")})
+    sel = pick.selection.rows if pick and pick.selection else []
+    if sel and sel[0] < len(queue):
+        st.session_state["open_case"] = ids[sel[0]]
+        st.rerun()
     st.stop()
 
+# ---- one case, on its own screen
 dues = [due_text(q.get("sla_due")) for q in queue]
-overdue = sum(cls == "bad" and txt.startswith("overdue") for txt, cls in dues)
-st.caption(f"**{len(queue)}** case{'s' if len(queue) != 1 else ''} waiting for a decision"
-           + (f" · **{overdue} overdue**" if overdue else "")
-           + " · most urgent first · reviews are due within 24 hours. Click a row to open the case.")
+idx = ids.index(st.session_state["open_case"])
 
-qtable = [{"Due": d[0], "Case": q["case_id"], "Claim": nice(q.get("claim_reason")).capitalize(),
-           "AI suggests": float(q["proposed_refund"]) if q.get("proposed_refund") is not None else None,
-           "Why it's here": ", ".join(explain((q.get("escalation_reason") or "").split("; "), short=True)),
-           "Tier": q.get("tier")} for q, d in zip(queue, dues)]
-pick = st.dataframe(qtable, hide_index=True, width="stretch", on_select="rerun", selection_mode="single-row",
-                    key="queue_table", height=min(38 + 35 * len(qtable), 285),
-                    column_config={"AI suggests": st.column_config.NumberColumn(format="$%.2f",
-                                                                                help="Total refund the AI suggests"),
-                                   "Tier": st.column_config.NumberColumn(width="small"),
-                                   "Why it's here": st.column_config.TextColumn(width="large")})
-sel = pick.selection.rows if pick and pick.selection else []
-idx = sel[0] if sel and sel[0] < len(queue) else 0
+
+def step(delta: int) -> None:
+    st.session_state["open_case"] = ids[(idx + delta) % len(ids)]
+
+
+def back_to_queue() -> None:
+    st.session_state["open_case"] = None
+    st.session_state.pop("queue_table", None)       # clear the row selection so the list doesn't reopen it
+
+
+n1, n2, n3, n4, n5 = st.columns([1.4, 1, 1, 1.6, 1.6], vertical_alignment="center")
+n1.button("← Review queue", on_click=back_to_queue, type="primary", width="stretch",
+          help="Back to the list of cases waiting for a decision.")
+n2.button("◀ Previous", on_click=step, args=(-1,), width="stretch", disabled=len(ids) < 2)
+n3.button("Next ▶", on_click=step, args=(1,), width="stretch", disabled=len(ids) < 2)
+n4.caption(f"Case **{idx + 1}** of **{len(ids)}** waiting")
 qrow = queue[idx]
 case_id = qrow["case_id"]
+n5.button("📖 Ask the policy", key="to-policy", on_click=go, args=("policy",),
+          kwargs={"pol_case": case_id}, width="stretch", help="Opens the policy assistant under this case's version.")
 
 data = api("GET", f"/review/cases/{case_id}")
 case, cf = data["case"], data["case_file"] or {}
@@ -462,36 +696,6 @@ st.markdown(f"""<div class="rg-card"><div class="rg-head">
 <span class="rg-sub">Order {e(case['order_id'])}</span>
 </div></div>""", unsafe_allow_html=True)
 
-def policy_assistant(case_id: str, version: str | None) -> None:
-    """Ask the policy document (docs/policy.md). Answers cite the sections they rest on."""
-    st.divider()
-    st.markdown("**Ask the policy**")
-    st.caption(f"Answers come only from the policy document, under policy {version or 'the active version'} "
-               "(this case's version), with the sections they rest on. If the document doesn't cover it, "
-               "you'll be told so.")
-    key = f"policy-{case_id}"
-    with st.form(key, clear_on_submit=False):
-        p1, p2 = st.columns([5, 1], vertical_alignment="bottom")
-        pq = p1.text_input("Policy question", max_chars=500,
-                           placeholder="Can a final-sale item be refunded if it arrived damaged?")
-        if p2.form_submit_button("Ask", width="stretch") and pq.strip():
-            try:
-                with st.spinner("Searching the policy..."):
-                    st.session_state[key] = api("POST", "/policy/ask", timeout=60, json={
-                        "reviewer_id": reviewer, "question": pq.strip(), "case_id": case_id})
-            except httpx.HTTPStatusError as exc:
-                st.error(exc.response.json().get("detail", str(exc)))
-            except httpx.HTTPError as exc:
-                st.error(f"Couldn't reach the policy assistant: {exc}")
-    res = st.session_state.get(key)
-    if res:
-        (st.success if res["covered"] else st.warning)(res["answer"])
-        cited = [p for p in res["passages"] if p["id"] in res["citations"]]
-        for p in cited or res["passages"][:3]:
-            with st.expander(f"{p['id']}: {p['title']}" + ("" if cited else " (closest section)")):
-                st.markdown(p["text"])
-
-
 PATTERN = {"serial_returning": "serial returning", "wardrobing": "wardrobing (worn, then returned)",
            "false_not_received": "false not-received claims", "other": "another pattern", "none": "no pattern"}
 
@@ -513,6 +717,7 @@ def investigation_panel(inv: dict | None) -> None:
 
 left, right = st.columns([3, 2], gap="large")
 with left:
+    st.markdown('<div id="sec-why"></div>', unsafe_allow_html=True)
     reasons = cf.get("escalation_reasons") or [case.get("escalation_reason") or ""]
     plain = explain([r for r in reasons if r])
     st.markdown('<div class="rg-why"><b>Why this case needs you</b><ul>'
@@ -530,7 +735,7 @@ with left:
                 + ("<br><span class='rg-small'>They are asking for an exception to the policy.</span>"
                    if facts.get("requests_policy_exception") else "") + "</div>", unsafe_allow_html=True)
 
-    st.markdown("<div class='rg-label'>The AI suggests</div>", unsafe_allow_html=True)
+    st.markdown("<div id='sec-suggest'></div><div class='rg-label'>The AI suggests</div>", unsafe_allow_html=True)
     if not proposal:
         st.info("The AI made no suggestion. Use **Change the decision** to write one, or reject the claim.")
     else:
@@ -546,6 +751,7 @@ with left:
             st.caption("Overall: " + proposal["overall_rationale"])
 
 with right:
+    st.markdown('<div id="sec-decision"></div>', unsafe_allow_html=True)
     with st.container(border=True):
         st.markdown("#### Your decision")
         st.text_area("Note for the audit log", key=f"note-{case_id}", height=90,
@@ -558,6 +764,18 @@ with right:
         if st.button("✏️ Change the decision", width="stretch", key=f"edit-{case_id}"):
             st.session_state[f"editing-{case_id}"] = True
         st.caption("Set your own outcome and amount per item. Checked against policy first.")
+        if not cf.get("customer_reply") and case.get("status") == "awaiting_review":
+            with st.popover("❓ Ask the customer", width="stretch"):
+                st.markdown("**Ask the customer one question?**")
+                st.caption("You can ask once per case. Write the question in the note above. The customer has 7 days "
+                           "to reply; after that you decide on the evidence you have.")
+                if st.button("Send the question", key=f"ask-{case_id}"):
+                    act("request_info", f"{case_id}: question sent. The case is on hold until the customer replies "
+                                        "or 7 days pass.")
+        if cf.get("customer_reply"):
+            st.info("Customer's reply: " + cf["customer_reply"])
+        elif cf.get("info_outcome") == "no_reply":
+            st.warning("The customer did not reply within 7 days. Decide on the evidence you hold.")
         with st.popover("⛔ Reject the claim", width="stretch"):
             st.markdown("**Deny every item with no refund?**")
             st.caption("The customer will be told the claim was declined. Add a note above saying why.")
@@ -634,9 +852,9 @@ if st.session_state.get(f"editing-{case_id}"):
                 edited_decision={"lines": new_lines, "overall_rationale": overall.strip(), "self_rating": 1.0})
 
 # ------------------------------------------------------------------ supporting detail
-st.write("")
+st.markdown('<div id="sec-details"></div>', unsafe_allow_html=True)
 t_checks, t_ask, t_similar, t_history = st.tabs(
-    ["🔎 Checks & scores", "💬 Ask the AI", "📚 Similar past cases", "🕒 History & raw evidence"])
+    ["🔎 Checks & scores", "💬 Ask about this case", "📚 Similar past cases", "🕒 History & raw evidence"])
 
 with t_checks:
     c1, c2, c3 = st.columns([1.3, 1, 1], gap="large")
@@ -685,7 +903,8 @@ with t_ask:
     st.markdown("**The AI's summary of the case**")
     st.write(cf.get("summary") or "—")
     st.divider()
-    st.caption("Ask a question, for example \"Why 50% and not 70%?\" or \"What does the inspection say about the "
+    st.caption("Questions about **this case** only. Questions about the policy itself go to the "
+               "**Ask the policy** page in the sidebar. For example \"Why 50% and not 70%?\" or \"What does the inspection say about the "
                "box?\" The AI only explains, using the same masked case file. It can't change anything: you decide.")
     for qa in [a["detail"] for a in data["audit"] if a["event"] == "reviewer_question"]:
         with st.chat_message("user"):
@@ -707,7 +926,6 @@ with t_ask:
                 st.error(exc.response.json().get("detail", str(exc)))
             except httpx.HTTPError as exc:
                 st.error(f"Couldn't reach the AI: {exc}")
-    policy_assistant(case_id, policy.get("policy_version"))
 
 KIND_LABEL = {"to_deny": "Denied instead", "from_deny": "Refunded instead of denied",
               "resolution": "Different outcome", "amount_down": "Lower amount", "amount_up": "Higher amount",

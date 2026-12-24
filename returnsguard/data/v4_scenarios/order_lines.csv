@@ -1,0 +1,10 @@
+line_id,order_id,sku,qty,unit_price,line_total,final_sale,allocated_total,gift_kept_value,gift_returned
+O-RCV401-L1,O-RCV401,APP-9001,1,80.0,80.0,False,66.67,,
+O-RCV401-L2,O-RCV401,ELE-9001,1,40.0,40.0,False,33.33,,
+O-RCV402-L1,O-RCV402,APP-9002,3,30.0,90.0,False,60.0,,
+O-RCV403-L1,O-RCV403,ELE-9002,1,200.0,200.0,False,,25.0,
+O-RCV404-L1,O-RCV404,ELE-9004,1,120.0,120.0,False,,,
+O-RCV405-L1,O-RCV405,ELE-9002,1,200.0,200.0,False,,,
+O-RCV406-L1,O-RCV406,APP-9004,1,60.0,60.0,False,,,
+O-RCV407-L1,O-RCV407,APP-9003,1,60.0,60.0,False,,,
+O-RCV408-L1,O-RCV408,APP-9003,1,60.0,60.0,False,,,

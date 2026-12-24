@@ -1,0 +1,8 @@
+sku,name,category,price,final_sale
+APP-9001,Jacket,apparel,80.0,False
+ELE-9001,Earbuds,electronics,40.0,False
+APP-9002,T-shirt,apparel,30.0,False
+ELE-9002,Headphones,electronics,200.0,False
+ELE-9004,Earbuds Pro,electronics,120.0,False
+APP-9003,Sweater,apparel,60.0,False
+APP-9004,Hoodie,apparel,60.0,False

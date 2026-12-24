@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from returnguard.models import Decision, PolicyResult
 from returnguard.policy.engine import OBJECTIVE_DENY_CODES
+from returnguard.policy.loader import is_v4
 
 
 @dataclass
@@ -15,7 +16,8 @@ class TierResult:
 
 
 def route_tier(*, policy: PolicyResult, risk_score: float | None, risk_unavailable: bool,
-               kill_switch: bool, rules: dict, claim_reason: str, proof_of_delivery: bool) -> TierResult:
+               kill_switch: bool, rules: dict, claim_reason: str, proof_of_delivery: bool,
+               manipulation: bool = False) -> TierResult:
     t = rules["tiers"]
     amount = policy.total_max_refundable
     reasons: list[str] = []
@@ -29,8 +31,12 @@ def route_tier(*, policy: PolicyResult, risk_score: float | None, risk_unavailab
         reasons.append(f"amount ${amount:.2f} > ${t['tier2_max_amount']}")
     if claim_reason == "not_received" and proof_of_delivery:
         reasons.append("not-received claim against proof of delivery: any denial would rest on suspicion (R-08)")
+    reasons += policy.human_reasons          # v4: open bank dispute, missing discount allocation, ...
     if reasons:
         return TierResult(3, reasons)
+    if manipulation and is_v4(rules) and rules["manipulation_attempt"]["rules_out_tier_1"]:
+        # FR-03: an attempt to instruct the AI rules out the fast path; it is never a denial by itself.
+        return TierResult(2, ["manipulation attempt in the note rules out Tier 1 (FR-03)"])
     if policy.unambiguous and risk_score is not None and risk_score < t["tier1_max_risk"] \
             and amount < t["tier1_max_amount"]:
         return TierResult(1, ["policy unambiguous, low risk, low amount"])
@@ -40,7 +46,8 @@ def route_tier(*, policy: PolicyResult, risk_score: float | None, risk_unavailab
 
 def human_required(*, decision: Decision, tier: int, risk_score: float | None, risk_unavailable: bool,
                    confidence: float | None, validation_failed: bool, kill_switch: bool,
-                   budget_exceeded: bool, rules: dict, policy_lines: list[dict] | None = None) -> list[str]:
+                   budget_exceeded: bool, rules: dict, policy_lines: list[dict] | None = None,
+                   human_reasons: list[str] | None = None) -> list[str]:
     """The confidence gate. Empty list = may auto-execute. Hard rules win over any score.
 
     policy_lines: the policy engine's per-line facts. An item that was inspected but has no condition
@@ -68,6 +75,7 @@ def human_required(*, decision: Decision, tier: int, risk_score: float | None, r
     for pl in policy_lines or []:
         if pl.get("scanned_sku") is not None and not pl.get("condition"):
             out.append(f"{pl['return_line_id']}: inspection recorded no condition, so a person must judge the item")
+    out += human_reasons or []               # v4: facts the policy engine found that always need a person
     if tier == 2 and (confidence is None or confidence < rules["confidence_threshold"]):
         out.append(f"confidence {confidence if confidence is not None else 'n/a'} below threshold "
                    f"{rules['confidence_threshold']}")

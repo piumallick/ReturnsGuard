@@ -50,12 +50,23 @@ class Fixtures:
         self.lines = defaultdict(list)
         for ln in _rows(data, "order_lines.csv"):
             p = self.products[ln["sku"]]
-            self.lines[ln["order_id"]].append({"line_id": ln["line_id"], "sku": ln["sku"], "category": p["category"],
-                                               "qty": int(ln["qty"]), "line_total": float(ln["line_total"]),
-                                               "final_sale": b(ln["final_sale"])})
+            line = {"line_id": ln["line_id"], "sku": ln["sku"], "category": p["category"],
+                    "qty": int(ln["qty"]), "line_total": float(ln["line_total"]), "final_sale": b(ln["final_sale"])}
+            for key in ("allocated_total", "gift_kept_value"):          # policy v4: optional columns, blank = none
+                if (ln.get(key) or "").strip():
+                    line[key] = float(ln[key])
+            if (ln.get("gift_returned") or "").strip():
+                line["gift_returned"] = b(ln["gift_returned"])
+            self.lines[ln["order_id"]].append(line)
         self.insp = defaultdict(dict)
         for i in _rows(data, "inspections.csv"):
             self.insp[i["case_id"]][i["return_line_id"]] = {**i, "condition": i["condition"] or None}
+        self.disputes: dict[str, dict] = defaultdict(lambda: {"bank_dispute_open": False, "bank_reversed_total": 0.0})
+        for p in sorted(_rows(data, "payments.csv"), key=lambda p: p["at"]):          # policy v4: bank disputes
+            if p["type"] in ("dispute_open", "dispute_closed"):
+                self.disputes[p["order_id"]]["bank_dispute_open"] = p["type"] == "dispute_open"
+            elif p["type"] == "chargeback_reversal":
+                self.disputes[p["order_id"]]["bank_reversed_total"] += float(p["amount"])
         self.risk = {r["case_id"]: float(r["risk_score"]) for r in _rows(data, "risk_scores.csv")}
         self.b = b
         self.data = data
@@ -72,6 +83,8 @@ class Fixtures:
         return {"order_id": oid, "delivered_at": o["delivered_at"] or None,
                 "carrier_proof_of_delivery": self.b(o["carrier_proof_of_delivery"]),
                 "captured_amount": float(o["captured_amount"]), "refunded_to_date": float(o["refunded_to_date"]),
+                "shipping": float(o.get("shipping") or 0.0),
+                **({"discount_total": float(o["discount_total"])} if (o.get("discount_total") or "").strip() else {}),
                 "lines": self.lines[oid]}
 
 
@@ -107,7 +120,8 @@ def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool, investiga
     if any(cl["reason_code"] != "not_received" and cl["return_line_id"] not in insp for cl in claim_lines):
         return {"route": "park", "decision": None}
     order = fx.order(c.order_id)
-    charge = {"captured_amount": order["captured_amount"], "refunded_total": order["refunded_to_date"]}
+    charge = {"captured_amount": order["captured_amount"], "refunded_total": order["refunded_to_date"],
+              **fx.disputes[c.order_id]}
     eids = {"order": f"{cid}:order", "charge": f"{cid}:charge",
             **{f"inspection:{rl}": f"{cid}:inspection:{rl}" for rl in insp}}
     evidence = {e: {"evidence_id": e, "source": e.split(":")[1]} for e in eids.values()}
@@ -149,13 +163,16 @@ def run_case(fx: Fixtures, claim: dict, rules: dict, rules_only: bool, investiga
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--golden", default=str(ROOT / "data/truth/golden.jsonl"))
+    ap.add_argument("--golden", default=None,
+                    help="default: golden.jsonl, or golden_v4.jsonl (python scripts/relabel_v4.py) for policy v4 and later")
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "evals/scorecard_offline.md"))
+    ap.add_argument("--policy-version", default="v3", help="v3 (default) or v4.1: each has its own reference labels")
     ap.add_argument("--rules-only", action="store_true", help="baseline B1: no AI reasoning")
     ap.add_argument("--investigator", action="store_true", help="add the abuse investigator (fake rules stand-in)")
     a = ap.parse_args()
-    fx, rules, claims = Fixtures(Path(a.data)), load_policy(), load_claims(a.data)
+    fx, rules, claims = Fixtures(Path(a.data)), load_policy(a.policy_version), load_claims(a.data)
+    a.golden = a.golden or str(ROOT / "data/truth" / ("golden_v4.jsonl" if "reason_codes" in rules else "golden.jsonl"))
     records = []
     with open(a.golden, encoding="utf-8") as fh:
         golden = [json.loads(line) for line in fh]

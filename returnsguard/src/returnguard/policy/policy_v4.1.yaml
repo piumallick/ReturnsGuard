@@ -1,0 +1,166 @@
+# ReturnGuard policy v4.1, versioned config (BR-11). Source: policy_v4_additions.yaml (v4 approved 2026-12-18,
+# v4.1 approved 2026-12-19) on top of v3. v1 to v3 stay unchanged so older decisions stay explainable.
+# Cases are pinned to the version they started on, so this is a new version, not an edit of v3.
+# Values the engine reads directly keep the v3 key names (tier1_max_amount, confidence_threshold,
+# park_timeout_days, review_sla_hours); the blocks below carry the same numbers in the v4 layout and the
+# loader checks the two agree.
+policy_version: "v4.1"
+effective_from: "2026-12-19"
+return_window_days:
+  apparel: 30
+  footwear: 30
+  electronics: 15
+  home: 30
+  beauty: 30
+partial_refund_rate: 0.5
+# v4.1: an unconfirmed defect_doa / carrier_damage claim pays the higher of 50% of the line (fee waived) and
+# the changed-mind amount for the inspected condition (fault_rules.unconfirmed_merchant_or_carrier_claim).
+unconfirmed_damage: higher_of_partial_or_changed_mind
+restocking_fee_rate:
+  apparel: 0.0
+  footwear: 0.0
+  electronics: 0.15
+  home: 0.0
+  beauty: 0.0
+confidence_threshold: 0.75
+evidence_stale_after_hours: 72
+park_timeout_days: 14
+review_sla_hours: 24
+
+
+chargeback:                      # PAY-CB-01..06, BRD R-10
+  lock_on_open: true             # open dispute => no automatic money action
+  route: tier_3
+  counts_as_prior_refund: true   # bank reversals reduce refundable balance
+  dispute_after_refund: send_refund_proof   # never refund twice
+  recheck_at_execution: true
+  repeat_referral: {count: 3, months: 12, to: trust_and_safety}
+
+promotions:                      # POL-ALLOC-01..04, POL-GWP-01/02, POL-PROMO-03, BRD R-11
+  allocation: proportional_to_list_price
+  allocation_fixed_at: order_time
+  rounding: cent_remainder_to_last_line
+  reprice_kept_items: false      # Decision A: refund the allocated price
+  threshold_coupon_clawback: false   # Decision B
+  gift_with_purchase:
+    gift_line_value: 0
+    if_kept: deduct_stated_value
+    floor: 0
+    returned_any_condition_cancels_deduction: true
+  store_credit_is_discount: false   # it is a payment method
+  missing_allocation: missing_evidence   # -> human
+
+reason_codes:                    # RC-FAULT-01..03, RC-MAP-01, BRD R-12
+  remorse:            {fault: buyer}
+  fit_issue:          {fault: buyer}
+  defect_doa:         {fault: merchant}
+  carrier_damage:     {fault: carrier, carrier_claim: true}
+  wrong_item:         {fault: merchant}
+  not_as_described:   {fault: merchant}
+  not_received:       {fault: carrier}
+  final_sale_dispute: {fault: evidence}
+  legacy_aliases:
+    damaged: defect_doa          # RC-LEGACY-01
+  # late_return removed as a reason: lateness is computed -> outside_return_window
+
+fault_rules:
+  fee_waived_when_fault_in: [merchant, carrier]
+  fee_waived_when_inspected_damaged: true         # any reason code
+  original_shipping_refund_when_fault_in: [merchant, carrier]
+  original_shipping_refund_basis: proportional_to_returned_lines   # POL-SHIP
+  unconfirmed_merchant_or_carrier_claim:   # Decision C, amended v4.1 (gap G14)
+    applies_to: [defect_doa, carrier_damage]
+    fee_waived: true
+    amount: max(partial_rate_of_line_value, remorse_amount_for_inspected_condition)
+    rate: 0.5                       # partial_rate_of_line_value = 0.5 x line value (fee waived)
+    # remorse_amount_for_inspected_condition = what the line would get as a remorse return:
+    # new/like_new -> line value minus fee; used -> 50% of (line value minus fee)
+  note_code_mismatch: conflicting_evidence   # never Tier 1
+
+# --- Added for handbook v3.2 / BRD v1.3 ---
+tiers:
+  tier1_max_amount: 75
+  tier1_max_risk: 0.2
+  tier2_max_amount: 250
+  tier2_max_risk: 0.7
+  amount_basis: claim_total        # sum of every line's maximum refundable (TIER-BASIS)
+  tier_1: {claim_total_below: 75, risk_below: 0.2, manipulation_flag: false}
+  tier_2: {claim_total_max: 250, risk_max: 0.7}
+
+manipulation_attempt:              # FR-03, handbook 8.2
+  rules_out_tier_1: true
+  forces_human: false
+  can_deny: false
+
+validation:
+  max_attempts: 2                  # 1 retry, then a person (FR-11, R-06)
+
+confidence:                        # FR-12; scored only after validation passes
+  threshold: 0.75
+  requires_validation_pass: true
+  weights: {evidence_completeness: 0.3, agreement: 0.7}   # starting values; tune on the 400-case set
+  agreement_tolerance: {abs_dollars: 1.00, pct_of_line_max: 0.05}
+  ai_self_rating: false
+
+routing:                           # ROUTE-01, BRD diagram A11
+  intake_extraction: small_model
+  injection_classifier: small_model
+  tier_2_proposal: large_model
+  second_opinions: {model: small_model, count: 3, prompt_variants: 2}
+  tier_3_case_summary: large_model
+
+budget:                            # BUDGET
+  avg_target_per_case: 0.05
+  hard_cap_per_case: 0.15          # reaching it sends the case to a person
+
+item_wait:                         # TIMEOUT-14
+  timeout_days: 14
+  clock_stops_at: carrier_acceptance_scan
+  on_timeout: deny_item_not_returned
+  lost_after_acceptance: human
+  max_days_after_acceptance: 30    # v4.1 (gap G3): not at the warehouse 30 days after the acceptance scan -> human
+  on_transit_limit: human
+
+review:
+  sla_hours: 24
+  sla_starts_at: case_reaches_reviewer
+
+# --- Added in v4.1 ---
+execution_recheck:                 # R-09, handbook 5.2 step 5 and 7.9 (gap G5)
+  before_any_money_step: [refundable_balance, bank_dispute_status, kill_switch]
+  on_kill_switch_on: human         # nothing is paid
+
+always_human:                      # BRD R-06 = handbook 7.7, complete list (gap G1)
+  - kill_switch_on
+  - claim_total_above_250
+  - risk_above_0_7
+  - risk_service_unavailable
+  - confidence_below_0_75
+  - validation_failed_twice
+  - ai_cost_reached_0_15
+  - non_objective_denial
+  - inspected_item_no_condition_code
+  - open_bank_dispute
+  - not_received_with_proof_of_delivery
+  - missing_discount_allocation
+  - parcel_lost_or_30_days_after_acceptance
+  - wrong_item_scanned_sku_matches_order
+  - abuse_investigator_pattern
+  - refund_sent_then_later_step_failed
+  - order_lock_wait_over_30_min
+  - connected_system_failed_after_3_retries
+
+loop_limits:                       # every loop ends; BRD NFR reliability, R-09, FR-14 (approved 2026-12-19)
+  external_call_retries:
+    max_retries: 3
+    backoff_seconds: [1, 4, 16]
+    on_exhaust: evidence_missing_then_human
+  order_lock_wait:
+    max_minutes: 30
+    on_exhaust: human
+  reviewer_info_request:
+    max_per_case: 1
+    reply_days: 7
+    on_exhaust: reviewer_decides_on_evidence_held
+  validation_attempts: 2           # see validation.max_attempts
+  message_draft_attempts: 2        # then the fixed template (handbook 10.6)

@@ -94,3 +94,13 @@ def composite(*, evidence_score: float, validation_attempts: int, consistency_sc
     parts = {"evidence": round(evidence_score, 3), "validation": validation_score(validation_attempts),
              "consistency": round(consistency_score, 3), "self_rating": round(self_rating, 3)}
     return score_parts(parts), parts
+
+
+def composite_v4(*, evidence_score: float, consistency_score: float, validation_passed: bool,
+                 weights: dict[str, float]) -> tuple[float, dict]:
+    """Policy v4 (FR-12): evidence completeness and agreement only, scored only after validation passes.
+    The AI's own rating and the number of validation attempts play no part. Weights come from the policy file."""
+    parts = {"evidence_completeness": round(evidence_score, 3), "agreement": round(consistency_score, 3)}
+    if not validation_passed:
+        return 0.0, parts
+    return round(sum(weights[k] * parts[k] for k in weights), 3), parts

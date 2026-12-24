@@ -24,6 +24,9 @@ class Settings:
     case_cost_cap_usd: float = field(default_factory=lambda: float(_env("CASE_COST_CAP_USD", "0.05")))
     # Similar past cases for reviewers (precedents.py). Live mode needs OPENAI_API_KEY for embeddings.
     embedding_model: str = field(default_factory=lambda: _env("EMBEDDING_MODEL", "text-embedding-3-small"))
+    # Where policy-section vectors live: "pgvector" (Postgres, the default) or "memory" (this process only;
+    # also the automatic fallback when Postgres is unreachable).
+    policy_vector_store: str = field(default_factory=lambda: _env("POLICY_VECTOR_STORE", "pgvector"))
     precedent_min_similarity: float = field(
         default_factory=lambda: float(_env("PRECEDENT_MIN_SIMILARITY", "0.35")))
 
@@ -61,9 +64,13 @@ class Settings:
     judge_model: str = field(default_factory=lambda: _env("JUDGE_MODEL", ""))
 
     # The policy version new cases are decided under (policy/policy_<version>.yaml). Older decisions keep theirs.
-    policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v3"))
+    policy_version: str = field(default_factory=lambda: _env("POLICY_VERSION", "v4.1"))
     data_dir: str = field(default_factory=lambda: _env("DATA_DIR", "./data"))
     fault_profile: str = field(default_factory=lambda: _env("FAULT_PROFILE", "none"))
+
+    # Multiplies the policy's retry waits (1, 4, 16 s). Leave at 1 in production; fault-injection runs
+    # (FAULT_PROFILE=flaky|chaos) set it small so they don't spend minutes sleeping.
+    retry_backoff_scale: float = field(default_factory=lambda: float(_env("RETRY_BACKOFF_SCALE", "1")))
 
     lock_lease_days: int = 16                      # park timeout (14 d) + margin
     self_consistency_samples: int = 3

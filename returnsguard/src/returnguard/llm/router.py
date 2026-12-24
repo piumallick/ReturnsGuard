@@ -28,6 +28,9 @@ TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "res
               "reasoner": "frontier", "case_file": "frontier", "customer_message": "small",
               "reviewer_qa": "frontier", "investigator": "frontier",
               "judge": "frontier", "policy_qa": "frontier"}
+# From policy v4 the case prompts know the new reason codes, fault, shipping and gifts. Cases on older policies
+# keep the prompts they were evaluated with.
+PROMPT_VERSION_V4 = {"reasoner": "reasoner_v4", "resample": "resample_v5", "resample_alt": "resample_alt_v4"}
 PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v4",
                   "resample_alt": "resample_alt_v3", "reasoner": "reasoner_v3", "case_file": "case_file_v1",
                   "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1",
@@ -86,8 +89,16 @@ class LLMRouter:
         model = self.chain[TASK_CLASS[task]][0][1]
         return costs.estimate(model, len(json.dumps(context)) + 3000)
 
+    @staticmethod
+    def prompt_version(task: str, context: dict) -> str:
+        from returnguard.policy.loader import is_v4, load_policy
+        pv = context.get("policy_version")
+        if task in PROMPT_VERSION_V4 and pv and is_v4(load_policy(pv)):
+            return PROMPT_VERSION_V4[task]
+        return PROMPT_VERSION[task]
+
     async def run(self, task: str, context: dict, out_model: type[BaseModel]) -> LLMResult:
-        version = PROMPT_VERSION[task]
+        version = self.prompt_version(task, context)
         system = load_prompt(version)
         safe_ctx = mask_obj(context)                     # PII never leaves the trusted zone
         user = json.dumps(safe_ctx, default=str)

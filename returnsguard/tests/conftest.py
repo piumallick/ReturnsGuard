@@ -3,9 +3,20 @@ import pytest
 from returnguard.policy.loader import load_policy
 
 
+@pytest.fixture(autouse=True)
+def _policy_vectors_in_memory(monkeypatch):
+    # Tests must not write into whatever database DATABASE_URL points at; the pgvector test opts in.
+    from returnguard.config import get_settings
+    monkeypatch.setenv("POLICY_VECTOR_STORE", "memory")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 @pytest.fixture
 def rules():
-    return load_policy()
+    # The older tests assert v3 behaviour; the v4.1 rules have their own tests (test_policy_v4.py).
+    return load_policy("v3")
 
 
 @pytest.fixture

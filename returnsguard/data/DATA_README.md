@@ -18,7 +18,7 @@ The output is deterministic, so the same seed always produces identical files.
 | `products.csv` | 300 | SKU, category, price, final_sale flag | Store platform |
 | `orders.csv` | 40,000 | delivered_at (blank means lost in transit), carrier proof, captured amount, refunded to date | Store + payments |
 | `order_lines.csv` | ~66,900 | line items with unit price, quantity, final_sale | Store platform |
-| `payments.csv` | ~42,000 | capture events, plus prior partial refunds on about 5% of orders | Payments (Stripe-style) |
+| `payments.csv` | ~42,000 | capture events, plus prior partial refunds on about 5% of orders. Policy v4 also reads `dispute_open`, `dispute_closed` and `chargeback_reversal` event types (the latest dispute event decides whether a dispute is open; reversals lower the refundable balance); none are generated yet | Payments (Stripe-style) |
 | `returns.csv` | 6,000 | one claim per case, with the free-text customer_note | Intake API |
 | `return_lines.csv` | ~7,000 | the lines each claim covers, with reason_code | Intake API |
 | `inspections.csv` | ~6,100 | scanned SKU, condition, notes, received_at | Warehouse (WMS) |
@@ -112,6 +112,8 @@ The labels come from `reference_rules_v1`: the BRD's business rules (R-01 to R-0
 - Damaged items are never restocked (R-04).
 - Only objective policy facts (outside the window, final sale undamaged) are auto-denied. Every other denial routes to a human (R-08, O8).
 - Amount over $250 or risk over 0.7 means Tier 3 (R-06). The labels use the risk score as the risk service reports it, so an abusive customer the score misses is labelled like anyone else. The eval reports those cases separately (abuse leakage).
+
+**Policy v4.1 labels.** `truth/golden_v4.jsonl` is `golden.jsonl` re-labelled for policy v4.1 by `python scripts/relabel_v4.py`. It changes the answers for merchant or carrier fault (fee waived, share of original shipping refunded), unconfirmed defects (the higher of half and the changed-mind amount), wrong-item claims whose scanned SKU matches (always a person) and manipulation attempts (never Tier 1). The script reads only the CSV files and imports nothing from the policy engine, so the labels stay an independent check. The offline eval picks the right file for the policy version (`python -m evals.offline --policy-version v4.1`). The optional columns policy v4 reads (`discount_total` on `orders.csv`; `allocated_total`, `gift_kept_value` and `gift_returned` on `order_lines.csv`; dispute event types in `payments.csv`) are not in the main dataset, so none of its labels depend on discounts, gifts or disputes. Those rules are covered by `data/v4_scenarios/`, an 8-case pack in the same layout built from the handbook's worked scenarios (`python scripts/make_v4_scenarios.py`; run it with `python -m evals.offline --data data/v4_scenarios --policy-version v4.1`). Its expected answers are worked out by hand, not by the engine.
 
 **Caveat:** reference labels share logic with the policy engine, so they test the AI's reasoning and the guardrails, not the rules themselves. Before you report accuracy numbers, hand-review a sample of about 50 cases, especially `auto_if_confident` and partial refunds, where reasonable experts may disagree on whether a partial refund is right. (The partial amount itself, half after the restocking fee, is `partial_refund_rate` in policy v2.) Record any changes with `label_source: "expert_review"`.
 

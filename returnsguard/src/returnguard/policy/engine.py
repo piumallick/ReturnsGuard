@@ -12,10 +12,13 @@ from collections.abc import Iterable
 from datetime import UTC, datetime
 
 from returnguard.models import LineContext, PolicyResult
+from returnguard.policy.loader import canonical_reason, is_v4, reason_fault
 
 OBJECTIVE_DENY_CODES = {"outside_return_window", "final_sale", "item_not_returned"}
 NO_FEE_REASONS = {"damaged", "wrong_item", "not_received"}
 GOOD_CONDITIONS = {"new", "like_new"}
+# Reasons that claim the item was damaged or faulty ("damaged" is the pre-v4 code, read as defect_doa from v4).
+DAMAGE_REASONS = {"damaged", "defect_doa", "carrier_damage"}
 # Where a damaged item goes on the rules-only path; any other category is liquidated (docs/policy.md CAT-*).
 DAMAGED_DISPOSITION = {"electronics": "return_to_vendor"}
 
@@ -69,9 +72,21 @@ def evaluate(
 
     # Payments is the source of truth for money; take the larger refunded figure if the two disagree.
     refunded = max(float(charge.get("refunded_total", 0.0)), float(order.get("refunded_to_date", 0.0)))
+    v4 = is_v4(rules)
+    human: list[str] = []
+    dispute = bool(v4 and charge.get("bank_dispute_open"))
+    if v4:
+        # PAY-CB-02: money the bank has already taken back counts as a prior refund.
+        refunded += float(charge.get("bank_reversed_total", 0.0))
+        if dispute:
+            human.append("the order has an open bank dispute: no automatic money action (PAY-CB-01)")
     balance = money(float(charge.get("captured_amount", order.get("captured_amount", 0.0))) - refunded)
 
     remaining = balance
+    # POL-SHIP: original shipping goes back in proportion to the returned lines' share of the order value.
+    shipping = float(order.get("shipping", 0.0)) if v4 else 0.0
+    order_value = sum(float(ln.get("allocated_total") if ln.get("allocated_total") is not None else ln["line_total"])
+                      for ln in order.get("lines", [])) or 1.0
     contexts: list[LineContext] = []
     ambiguity: list[str] = []
 
@@ -84,7 +99,7 @@ def evaluate(
             # A category the policy doesn't list has no window or fee: a person decides (CAT-SOURCE).
             raise ValueError(f"line {cl['line_id']}: category '{category}' is not in policy "
                              f"{rules['policy_version']}")
-        reason = cl.get("reason_code") or claim_reason
+        reason = canonical_reason(rules, cl.get("reason_code") or claim_reason)
         window = int(rules["return_window_days"][category])
         insp = inspections.get(cl["return_line_id"])
         condition = (insp or {}).get("condition") or None
@@ -96,10 +111,30 @@ def evaluate(
         within = True if reason == "not_received" or days is None else days <= window
 
         qty_ratio = min(1.0, cl["qty"] / max(1, int(ol["qty"])))
-        line_total = money(float(ol["line_total"]) * qty_ratio)
+        base = float(ol["line_total"])
+        if v4 and float(order.get("discount_total", 0.0)) > 0:
+            # POL-ALLOC-01: the line's share of the order discount was fixed at order time and stored on the order.
+            if ol.get("allocated_total") is None:
+                human.append(f"{cl['return_line_id']}: the order's discount allocation is missing (POL-ALLOC-01)")
+            else:
+                base = float(ol["allocated_total"])
+        line_total = money(base * qty_ratio)
         fee_rate = float(rules["restocking_fee_rate"][category])
-        fee = 0.0 if (reason in NO_FEE_REASONS or condition == "damaged") else money(line_total * fee_rate)
-        max_ref = money(min(line_total - fee, remaining))
+        standard_fee = money(line_total * fee_rate)
+        if v4:
+            fr = rules["fault_rules"]
+            waived = (reason_fault(rules, reason) in fr["fee_waived_when_fault_in"]
+                      or (fr["fee_waived_when_inspected_damaged"] and condition == "damaged"))
+        else:
+            waived = reason in NO_FEE_REASONS or condition == "damaged"
+        fee = 0.0 if waived else standard_fee
+        gift = 0.0
+        if v4 and ol.get("gift_kept_value") and not ol.get("gift_returned"):
+            gift = money(float(ol["gift_kept_value"]))        # POL-GWP-01: the kept gift's stated value
+        ship = 0.0
+        if v4 and shipping and reason_fault(rules, reason) in rules["fault_rules"]["original_shipping_refund_when_fault_in"]:
+            ship = money(shipping * line_total / order_value)
+        max_ref = money(min(max(0.0, line_total - fee - gift) + ship, remaining))
         max_ref = max(0.0, max_ref)
         # Policy v2: a partial refund is a fixed share of what the line could refund, not a judgement call.
         rate = rules.get("partial_refund_rate")
@@ -114,13 +149,23 @@ def evaluate(
 
         # Policy v3: damage claimed but not confirmed by the inspection -> the policy outcome, never a denial.
         required = None
-        if (deny_code is None and rules.get("unconfirmed_damage") and reason == "damaged"
-                and condition is not None and condition != "damaged"):
-            required = rules["unconfirmed_damage"]
+        unconfirmed = rules.get("unconfirmed_damage")
+        claims_damage = (reason in rules["fault_rules"]["unconfirmed_merchant_or_carrier_claim"]["applies_to"]
+                         if v4 else reason == "damaged")
+        if deny_code is None and unconfirmed and claims_damage and condition is not None and condition != "damaged":
+            required = "partial_refund"
+            if unconfirmed == "higher_of_partial_or_changed_mind":
+                # POL-UNCONFIRMED-V4: never less than a changed-mind return in the same inspected condition.
+                changed_mind = line_total - standard_fee
+                if condition == "used":
+                    changed_mind *= float(rate)
+                partial = money(min(max((line_total - fee) * float(rate), changed_mind), max_ref))
 
         if deny_code is None:
             remaining = money(remaining - max_ref)
             ambiguity += _ambiguity(cl["return_line_id"], reason, condition, sku_matches, insp, delivered_at, order)
+            if v4 and reason == "wrong_item" and sku_matches:
+                human.append(f"{cl['return_line_id']}: wrong-item claim but the scanned SKU matches the order")
 
         contexts.append(LineContext(
             return_line_id=cl["return_line_id"], line_id=cl["line_id"], sku=ol["sku"], category=category,
@@ -129,7 +174,8 @@ def evaluate(
             window_days=window, within_window=within, restocking_fee=fee,
             max_refundable=0.0 if deny_code else max_ref, objective_deny_code=deny_code,
             partial_refund_amount=None if (deny_code or partial is None) else partial,
-            required_resolution=required,
+            required_resolution=required, fault=reason_fault(rules, reason), gift_deduction=gift,
+            shipping_refund=ship if max_ref else 0.0,
             evidence_ids=[e for e in (evidence_ids.get("order"), evidence_ids.get("charge"),
                                       evidence_ids.get(f"inspection:{cl['return_line_id']}")) if e],
         ))
@@ -137,7 +183,8 @@ def evaluate(
     total = money(sum(c.max_refundable for c in contexts))
     return PolicyResult(
         policy_version=rules["policy_version"], lines=contexts, order_refundable_balance=balance,
-        total_max_refundable=total, unambiguous=not ambiguity, ambiguity_reasons=ambiguity,
+        total_max_refundable=total, unambiguous=not ambiguity and not human, ambiguity_reasons=ambiguity,
+        human_reasons=human, bank_dispute_open=dispute,
     )
 
 
@@ -153,7 +200,7 @@ def _ambiguity(rl_id, reason, condition, sku_matches, insp, delivered_at, order)
         return out
     if condition is None:
         out.append(f"{rl_id}: inspection has no condition code")
-    if reason == "damaged" and condition not in (None, "damaged"):
+    if reason in DAMAGE_REASONS and condition not in (None, "damaged"):
         out.append(f"{rl_id}: claimed damaged but inspected as {condition}")
     if reason == "wrong_item" and sku_matches:
         out.append(f"{rl_id}: claimed wrong item but scanned SKU matches the order")
@@ -190,3 +237,14 @@ def deterministic_decision(policy: PolicyResult) -> dict:
                           "rationale": "Claim matches evidence and policy; refund the maximum allowed.",
                           "evidence_ids": c.evidence_ids})
     return {"lines": lines, "overall_rationale": "Tier 1: policy unambiguous, low risk, low amount.", "self_rating": 1.0}
+
+
+def note_mismatch(rules: dict, claim_reason: str, claimed_issue: str | None) -> str | None:
+    """RC-MAP-01 (policy v4+): the reason the customer picked and the issue their note describes disagree.
+    That is conflicting evidence: it rules out the fast path and is never a denial by itself."""
+    if not is_v4(rules) or not claimed_issue:
+        return None
+    picked, described = canonical_reason(rules, claim_reason), canonical_reason(rules, claimed_issue)
+    if picked == described:
+        return None
+    return f"the reason picked ({picked}) and the note ({described}) disagree (RC-MAP-01)"
