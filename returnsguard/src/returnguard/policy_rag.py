@@ -219,13 +219,27 @@ SELECT section_id, 1 - (embedding <=> %(q)s::vector) AS similarity
 """
 
 
-async def _nearest(qvec: list[float], model: str, version: str | None, n: int = 500) -> dict[str, float]:
+async def _nearest(qvec: list[float], model: str, version: str | None, n: int = 500, c=None) -> dict[str, float]:
+    """Cosine similarity of every section for the version, nearest first. A plain HNSW index scan returns only
+    hnsw.ef_search (40) candidates whatever the LIMIT, which would leave most of this ~120-section document with no
+    semantic score and rank it differently from the in-memory search; Postgres may pick the index on a fresh database.
+    iterative_scan = strict_order keeps scanning, in exact order, until LIMIT rows are found. `c` is a connection,
+    for tests."""
     from returnguard import db
     from returnguard.llm.embeddings import to_pgvector
     vkey = document._vkey(version) if version else 1e9
-    async with db.conn() as c:
-        cur = await c.execute(NEAREST_SQL, {"q": to_pgvector(qvec), "model": model, "vkey": vkey, "n": n})
-        return {r["section_id"]: float(r["similarity"]) for r in await cur.fetchall()}
+    args = {"q": to_pgvector(qvec), "model": model, "vkey": vkey, "n": n}
+
+    async def run(cx):
+        async with cx.transaction():
+            await cx.execute("SET LOCAL hnsw.iterative_scan = strict_order")
+            cur = await cx.execute(NEAREST_SQL, args)
+            return {r["section_id"]: float(r["similarity"]) for r in await cur.fetchall()}
+
+    if c is not None:
+        return await run(c)
+    async with db.conn() as cx:
+        return await run(cx)
 
 
 async def get_index() -> tuple[PolicyIndex, float]:

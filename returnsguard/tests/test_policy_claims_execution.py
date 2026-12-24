@@ -583,3 +583,15 @@ def test_policy_vectors_live_in_pgvector_and_search_runs_there(pg, monkeypatch):
     assert pg("SELECT count(*) AS n FROM policy_section")[0]["n"] == n
     assert hits and any(h.semantic is not None for h in hits)
     assert all(h.section.min_version <= 3 for h in hits)
+
+    async def forced_index():
+        # On a fresh database Postgres may pick the HNSW index, which returns only 40 candidates whatever the LIMIT.
+        # Make a plain scan very unattractive and check every section still comes back.
+        idx = rag._index or (await rag.get_index())[0]
+        async with db.conn() as c:
+            await c.execute("SET enable_seqscan = off")
+            got = await rag._nearest((await Counting().embed(["headphones"])).vectors[0], Counting.model, "v4.1", c=c)
+        return len(got), len([x for x in idx.sections if x.min_version <= 4.1])
+
+    got, expected = run(forced_index())
+    assert got == expected > 40, "the nearest-section query must return every section, not the index's top 40"
