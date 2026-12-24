@@ -144,7 +144,7 @@ A line's category comes from the store's catalogue record for the SKU on the ord
 
 ### CAT-MIXED: Orders with items from several categories
 
-Each line is judged by its own category. In one order with a phone and a jacket, the phone gets the electronics window and restocking fee and the jacket gets the apparel window and no fee (see the table above). The window is counted from the order's delivery date for every line, so one claim can deny a line as outside the window and refund another. The refunds of all lines together are still capped by the order's refundable balance (POL-BALANCE).
+Each line is judged by its own category. In one order with a phone and a jacket, the phone gets the electronics window and restocking fee and the jacket gets the apparel window and no fee (see the table above, CAT-ELECTRONICS and CAT-APPAREL). The window is counted from the order's delivery date for every line, so one claim can deny a line as outside the window and refund another. The refunds of all lines together are still capped by the order's refundable balance (POL-BALANCE).
 
 ### CAT-APPAREL: Apparel
 
