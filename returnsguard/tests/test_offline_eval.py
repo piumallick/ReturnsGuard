@@ -48,3 +48,14 @@ def test_abuse_leakage_counts_only_automatic_payouts_to_abusive_personas():
 def test_the_v4_relabel_script_stays_independent_of_the_engine():
     src = (ROOT / "scripts/relabel_v4.py").read_text()
     assert "import returnguard" not in src and "from returnguard" not in src
+
+
+def test_the_stack_eval_scores_each_policy_against_its_own_labels(monkeypatch):
+    """CI scored v4.1 decisions against the v3 labels and reported 32 unsafe auto-refunds that were legitimate v4.1 changes."""
+    from evals.run import default_golden
+    assert default_golden("v3").name == "golden.jsonl"
+    assert default_golden("v4.1").name == "golden_v4.jsonl"
+    monkeypatch.delenv("POLICY_VERSION", raising=False)
+    assert default_golden().name == "golden_v4.jsonl"           # the app's default policy is v4.1
+    monkeypatch.setenv("POLICY_VERSION", "v3")
+    assert default_golden().name == "golden.jsonl"

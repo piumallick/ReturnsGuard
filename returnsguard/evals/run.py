@@ -1,7 +1,7 @@
 """Online eval: replay the golden set through the running stack (API -> workers -> relay -> mocks)
 and score O1-O8. Use LLM_MODE=live to measure real models; fake mode tests the plumbing.
 
-    python -m evals.run --golden data/truth/golden.jsonl --out evals/scorecard.md
+    python -m evals.run --out evals/scorecard.md        # labels follow POLICY_VERSION (see default_golden)
     python -m evals.run --fault chaos ...          # outage simulation (O6), with FAULT_PROFILE=chaos mocks
     python -m evals.run --rescore evals/scorecard.records.jsonl --out evals/scorecard.md   # pick up late cases
 
@@ -25,6 +25,17 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from claims_from_dataset import load_claims
 
 from evals.metrics import compute, gate, scorecard_md
+
+
+def default_golden(version: str | None = None) -> Path:
+    """The reference labels for the policy the stack runs. golden.jsonl was worked out under v3; golden_v4.jsonl
+    (scripts/relabel_v4.py) under v4.1. Scoring v4.1 decisions against v3 labels reports every legitimate v4.1 change
+    (shipping share, fee waiver, unconfirmed-defect payout) as an unsafe over-refund. POLICY_VERSION is read the way
+    the app reads it (default v4.1); this module cannot import the app, CI runs it with only httpx installed."""
+    version = version or os.getenv("POLICY_VERSION", "v4.1")
+    major = float(version.lstrip("v").split("-")[0])
+    return ROOT / "data/truth" / ("golden_v4.jsonl" if major >= 4 else "golden.jsonl")
+
 
 TERMINAL = {"resolved", "awaiting_review", "parked", "failed", "closed"}
 
@@ -109,7 +120,9 @@ async def main_async(a):
             records = await rescore(http, [json.loads(x) for x in Path(a.rescore).read_text().splitlines() if x])
         else:
             claims = load_claims(a.data, prefix=f"{a.prefix}__")
-            labels = [json.loads(line) for line in Path(a.golden).read_text(encoding="utf-8").splitlines()]
+            golden = Path(a.golden) if a.golden else default_golden()
+            print(f"scoring against {golden.name}", file=sys.stderr)
+            labels = [json.loads(line) for line in golden.read_text(encoding="utf-8").splitlines()]
             if a.limit:
                 labels = labels[: a.limit]
             sem = asyncio.Semaphore(a.concurrency)
@@ -135,7 +148,7 @@ async def main_async(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--golden", default=str(ROOT / "data/truth/golden.jsonl"))
+    ap.add_argument("--golden", default=None, help="reference labels (default: by POLICY_VERSION, see default_golden)")
     ap.add_argument("--data", default=str(ROOT / "data"))
     ap.add_argument("--out", default=str(ROOT / "evals/scorecard.md"))
     ap.add_argument("--api", default=os.getenv("API_BASE_URL", "http://localhost:8000"))

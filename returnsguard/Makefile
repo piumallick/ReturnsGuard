@@ -32,8 +32,8 @@ test:
 lint:
 	ruff check src tests evals scripts
 
-eval:             ## 400-case golden set against the running stack
-	python -m evals.run --golden data/truth/golden.jsonl --out evals/scorecard.md
+eval:             ## 400-case golden set against the running stack (labels follow POLICY_VERSION)
+	python -m evals.run --out evals/scorecard.md
 
 eval-chaos:
-	FAULT_PROFILE=chaos docker compose up -d mocks && RETRY_BACKOFF_SCALE=0.05 python -m evals.run --golden data/truth/golden.jsonl --out evals/scorecard_chaos.md --fault chaos
+	FAULT_PROFILE=chaos docker compose up -d mocks && RETRY_BACKOFF_SCALE=0.05 python -m evals.run --out evals/scorecard_chaos.md --fault chaos
