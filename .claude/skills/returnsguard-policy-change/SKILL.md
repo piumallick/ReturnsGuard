@@ -7,7 +7,7 @@ description: Use when changing a ReturnsGuard policy rule, the policy handbook (
 
 `docs/policy.md` is the single source of truth. The engine, the validator, the prompts, the tests and the golden labels must each agree with it. A change that skips one of them is how RC00541 happened: the engine exempted `not_received` from the final-sale rule, but the policy text, the prompt and the validator did not.
 
-Work from the repo root `returnsguard/`. Use a branch, never `main`.
+Work from the repo root. Use a branch, never `main`.
 
 ## 1. Write the rule in words first
 Edit the section in `docs/policy.md` (each `##`/`###` heading with an ID is one chunk). Rules:
