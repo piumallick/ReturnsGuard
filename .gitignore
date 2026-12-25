@@ -1,1 +1,14 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+evals/scorecard*.md
+!evals/scorecard_live*.md
+evals/baseline.json
+
+dump.rdb
 .DS_Store
+.run/
