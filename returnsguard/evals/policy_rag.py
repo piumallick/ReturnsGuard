@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from returnguard import policy_rag
-from returnguard.llm.embeddings import get_embedder
+from returnguard.llm.embeddings import cosine_similarity, get_embedder
 
 QUESTIONS = ROOT / "evals/policy_questions.jsonl"
 
@@ -68,7 +68,7 @@ async def retrieval(qs: list[dict]) -> dict:
             sc = await policy_rag._nearest(v, idx.embed_model, ver(q), n=8)
             return list(sc)
         pool = (i for i, s in enumerate(idx.sections) if s.applies_to(ver(q)))
-        return [idx.sections[i].id for i in sorted(pool, key=lambda i: -sum(a * b for a, b in zip(v, idx.vectors[i])))[:8]]
+        return [idx.sections[i].id for i in sorted(pool, key=lambda i: -cosine_similarity(v, idx.vectors[i]))[:8]]
 
     async def hybrid(q, v):
         sem = await policy_rag._nearest(v, idx.embed_model, ver(q)) if idx.pg and v else None

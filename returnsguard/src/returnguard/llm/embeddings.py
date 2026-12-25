@@ -15,6 +15,7 @@ import hashlib
 import itertools
 import math
 import re
+import struct
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Protocol
@@ -90,4 +91,23 @@ def get_embedder() -> Embedder | None:
 
 def to_pgvector(v: list[float]) -> str:
     """Text form accepted by `%s::vector`, so no extra driver package is needed."""
-    return "[" + ",".join(f"{x:.6f}" for x in v) + "]"
+    return "[" + ",".join(f"{x:.6f}" for x in quantize_vector(v)) + "]"
+
+
+def quantize_vector(v: list[float]) -> list[float]:
+    """Match the float32 + 6-decimal representation stored in pgvector."""
+    out = []
+    for x in v:
+        rounded = float(f"{x:.6f}")
+        out.append(struct.unpack("<f", struct.pack("<f", rounded))[0])
+    return out
+
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Cosine similarity over the same quantized vectors used by pgvector."""
+    a = quantize_vector(a)
+    b = quantize_vector(b)
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(x * x for x in b))
+    return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0

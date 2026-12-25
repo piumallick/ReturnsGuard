@@ -218,7 +218,7 @@ When a line is claimed damaged and the inspection recorded it as new, like-new o
 
 ### POL-DENY-CODES: Objective denial reasons
 
-Only three facts allow a denial without a person: `outside_return_window`, `final_sale` (a final-sale item that is neither damaged nor the wrong item) and `item_not_returned` (the item never reached the warehouse). Every other denial, including one the AI proposes because the evidence conflicts with the claim, goes to a person (R-08).
+Only three facts allow a denial without a person: `outside_return_window`, `final_sale` (a returned final-sale item that is neither damaged nor the wrong item) and `item_not_returned` (the item never reached the warehouse). Every other denial, including one the AI proposes because the evidence conflicts with the claim, goes to a person (R-08).
 
 ### POL-AMBIGUITY: Evidence that conflicts with the claim
 
@@ -481,7 +481,7 @@ A denied line must have a refund of $0 and a denial reason code. A full refund o
 
 ### R-03: Final-sale items
 
-A final-sale item is refundable only if the inspection found it damaged or the wrong item was sent. Otherwise it must be denied (`final_sale`).
+A final-sale item is refundable only if the inspection found it damaged or the wrong item was sent. Otherwise it must be denied (`final_sale`). A claim that the parcel never arrived (`not_received`) is not a return of the item, so this rule does not apply to it: the not-received rules decide it (RC-FAULT-01, ALWAYS-HUMAN).
 
 ### R-04: Damaged items are never restocked
 

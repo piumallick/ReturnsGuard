@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel, Field
 
 from returnguard.config import get_settings
-from returnguard.llm.embeddings import get_embedder
+from returnguard.llm.embeddings import cosine_similarity, get_embedder
 from returnguard.policy import document
 
 log = logging.getLogger(__name__)
@@ -142,7 +142,7 @@ class PolicyIndex:
             # pgvector returns the nearest sections only; the others rank below them with no semantic score.
             sem = {i: sem_scores.get(self.sections[i].id, -1.0) for i in pool}
         else:
-            sem = ({i: sum(a * b for a, b in zip(qvec, self.vectors[i])) for i in pool}
+            sem = ({i: cosine_similarity(qvec, self.vectors[i]) for i in pool}
                    if qvec is not None and self.vectors else {})
         rank_kw = {i: r for r, i in enumerate(sorted(pool, key=lambda i: -kw[i]))}
         rank_sem = {i: r for r, i in enumerate(sorted(pool, key=lambda i: -sem[i]))} if sem else {}

@@ -221,8 +221,12 @@ def test_objective_denials_may_run_but_suspicion_may_not():
     says("R-08", "A denial that does not rest on an objective policy fact (POL-DENY-CODES) is never executed "
                  "automatically; a person must decide it.")
     deny = {"resolution": "deny", "disposition": "none"}
-    assert _gate(decision({**deny, "denial_reason_code": "final_sale"})) == []
+    fact = [{"return_line_id": "C1-R1", "scanned_sku": "APP-0001", "condition": "new",
+             "objective_deny_code": "final_sale"}]
+    assert _gate(decision({**deny, "denial_reason_code": "final_sale"}), policy_lines=fact) == []
     assert any("R-08" in r for r in _gate(decision({**deny, "denial_reason_code": "proof_of_delivery"})))
+    # an objective code the engine did not find for this line is not an objective fact (live eval, RC00541)
+    assert any("R-08" in r for r in _gate(decision({**deny, "denial_reason_code": "final_sale"})))
 
 
 def test_confidence_threshold_and_agreement():
@@ -275,6 +279,36 @@ def test_validator_final_sale_and_damaged_items(order, charge):
     assert "(R-03)" not in errors(decision({"refund_amount": 60.0}), wrong)
     unworn = evaluate(final, charge, "not_as_described", [line()], {"C1-R1": insp("new")})
     assert "(R-03)" in errors(decision({"refund_amount": 60.0}), unworn)
+
+
+def test_a_parcel_that_never_arrived_is_not_a_final_sale_return(order, charge):
+    says("R-03", "A claim that the parcel never arrived (`not_received`) is not a return of the item, so this rule does "
+                 "not apply to it")
+    final = copy.deepcopy(order)
+    final["lines"][0]["final_sale"] = True
+    nr = evaluate(final, charge, "not_received", [line()], {})
+    assert nr.lines[0].objective_deny_code is None                         # the engine finds no final-sale denial
+    refund = {"refund_amount": nr.lines[0].max_refundable, "disposition": "none"}
+    assert "(R-03)" not in errors(decision(refund), nr)                    # so the validator allows the refund
+    # the same final-sale item returned only because it was unwanted is still refused
+    unworn = evaluate(final, charge, "not_as_described", [line()], {"C1-R1": insp("new")})
+    assert unworn.lines[0].objective_deny_code == "final_sale"
+    assert "(R-03)" in errors(decision({"refund_amount": 60.0}), unworn)
+
+
+def test_the_engine_and_the_validator_agree_on_final_sale(order, charge):
+    """The engine decides what the policy denies and the validator checks what the AI proposes; they once disagreed
+    about not-received claims on final-sale items. For every scenario: the validator refuses a plain refund (R-03)
+    exactly when the engine's own answer is to deny as final sale."""
+    final = copy.deepcopy(order)
+    final["lines"][0]["final_sale"] = True
+    scenarios = [("not_received", {}), ("damaged", {"C1-R1": insp("damaged")}),
+                 ("wrong_item", {"C1-R1": insp("new", "APP-0099")}), ("not_as_described", {"C1-R1": insp("new")}),
+                 ("not_as_described", {"C1-R1": insp("used")}), ("damaged", {"C1-R1": insp("like_new")})]
+    for reason, inspections in scenarios:
+        p = evaluate(final, charge, reason, [line()], inspections)
+        refused = "(R-03)" in errors(decision({"refund_amount": 1.0, "disposition": "none"}), p)
+        assert refused == (p.lines[0].objective_deny_code == "final_sale"), (reason, inspections)
 
 
 def test_validator_evidence_rules(order, charge):
