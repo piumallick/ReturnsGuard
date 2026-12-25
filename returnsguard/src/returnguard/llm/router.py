@@ -30,7 +30,7 @@ TASK_CLASS = {"intake": "small", "injection": "small", "resample": "small", "res
               "judge": "frontier", "policy_qa": "frontier"}
 # From policy v4 the case prompts know the new reason codes, fault, shipping and gifts. Cases on older policies
 # keep the prompts they were evaluated with.
-PROMPT_VERSION_V4 = {"reasoner": "reasoner_v4", "resample": "resample_v5", "resample_alt": "resample_alt_v4"}
+PROMPT_VERSION_V4 = {"reasoner": "reasoner_v5", "resample": "resample_v6", "resample_alt": "resample_alt_v5"}
 PROMPT_VERSION = {"intake": "intake_v1", "injection": "injection_v1", "resample": "resample_v4",
                   "resample_alt": "resample_alt_v3", "reasoner": "reasoner_v3", "case_file": "case_file_v1",
                   "customer_message": "customer_message_v1", "reviewer_qa": "reviewer_qa_v1",

@@ -3,8 +3,9 @@ from datetime import UTC, datetime
 from returnguard.execution.effects import build_effects, decision_id, idempotency_key
 from returnguard.guardrails import confidence, injection, pii
 from returnguard.guardrails.validator import validate
-from returnguard.models import Decision
+from returnguard.models import Decision, LineDecision
 from returnguard.policy import engine, tiers
+from returnguard.policy.loader import load_policy
 
 REQ = datetime(2026, 5, 10, tzinfo=UTC)
 EVID = {e: {"evidence_id": e, "source": e.split(":")[1]} for e in ("C1:order", "C1:charge", "C1:inspection:C1-R1")}
@@ -145,3 +146,19 @@ def test_system_must_follow_the_policy_outcome_for_unconfirmed_damage(order, cha
     assert validate(deny, p, EVID, decided_by_human=True).ok  # a reviewer may still deny
     # under v2 the same denial is allowed (it goes to a person as a subjective denial)
     assert validate(deny, _policy(order, charge, load_policy("v2"), condition="like_new"), EVID).ok
+
+
+def test_a_denial_is_objective_only_if_the_engine_found_that_fact_for_the_line():
+    """RC00541 (live eval): the AI denied a not-received claim as `final_sale`; the engine had found no such fact, and the
+    case was executed without a person because the code alone was accepted."""
+    args = {"tier": 2, "risk_score": 0.1, "risk_unavailable": False, "confidence": 0.95, "validation_failed": False,
+            "kill_switch": False, "budget_exceeded": False, "rules": load_policy()}
+    deny = Decision(lines=[LineDecision(return_line_id="C1-R1", resolution="deny", refund_amount=0.0,
+                                        disposition="none", denial_reason_code="final_sale",
+                                        evidence_ids=["E-order"])])
+    line = {"return_line_id": "C1-R1", "scanned_sku": None, "condition": None}
+    found = tiers.human_required(decision=deny, **args, policy_lines=[{**line, "objective_deny_code": "final_sale"}])
+    assert not any("objective" in r for r in found)                       # the engine found it: no person needed
+    for fact in (None, "outside_return_window"):                           # none found, or a different one
+        why = tiers.human_required(decision=deny, **args, policy_lines=[{**line, "objective_deny_code": fact}])
+        assert any("not based on an objective policy fact" in r for r in why)

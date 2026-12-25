@@ -51,7 +51,8 @@ def human_required(*, decision: Decision, tier: int, risk_score: float | None, r
     """The confidence gate. Empty list = may auto-execute. Hard rules win over any score.
 
     policy_lines: the policy engine's per-line facts. An item that was inspected but has no condition
-    recorded goes to a person: the refund depends on the item's state, and the AI can only guess it.
+    recorded goes to a person: the refund depends on the item's state, and the AI can only guess it. A denial is
+    objective only if the engine found the same fact for that line (objective_deny_code in policy_lines).
     """
     t = rules["tiers"]
     out = []
@@ -69,8 +70,14 @@ def human_required(*, decision: Decision, tier: int, risk_score: float | None, r
         out.append(f"risk {risk_score:.2f} above {t['tier2_max_risk']} (R-06)")
     if decision.total_refund > t["tier2_max_amount"]:
         out.append(f"refund ${decision.total_refund:.2f} above ${t['tier2_max_amount']} (R-06)")
+    # A denial needs no person only when the engine itself established that fact for the line. The code alone is not
+    # enough: the AI could write `final_sale` on a line the engine did not find to be final sale.
+    found = None if policy_lines is None else {pl["return_line_id"]: pl.get("objective_deny_code") for pl in policy_lines}
     for line in decision.lines:
-        if line.resolution.value == "deny" and line.denial_reason_code not in OBJECTIVE_DENY_CODES:
+        if line.resolution.value != "deny":
+            continue
+        code = line.denial_reason_code
+        if code not in OBJECTIVE_DENY_CODES or (found is not None and found.get(line.return_line_id) != code):
             out.append(f"{line.return_line_id}: denial not based on an objective policy fact (R-08)")
     for pl in policy_lines or []:
         if pl.get("scanned_sku") is not None and not pl.get("condition"):

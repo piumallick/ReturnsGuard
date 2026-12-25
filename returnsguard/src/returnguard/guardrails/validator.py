@@ -67,7 +67,9 @@ def validate(decision: Decision, policy: PolicyResult, evidence: dict[str, dict]
             errors.append(f"{c.return_line_id}: policy requires denial ({c.objective_deny_code}).")
 
         # R-03 final sale
-        if c.final_sale and res != "deny" and not (c.condition == "damaged" or c.sku_matches is False):
+        # A parcel that never arrived is not a return of the item, so the rule does not apply (the engine agrees).
+        if (c.final_sale and c.reason_code != "not_received" and res != "deny"
+                and not (c.condition == "damaged" or c.sku_matches is False)):
             errors.append(f"{c.return_line_id}: final-sale item is refundable only if damaged or the wrong item "
                           f"was sent (R-03).")
 
